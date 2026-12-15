@@ -1,0 +1,23 @@
+case,backend,method,kernel_tree,n_leaves,smoothness,weights,BIC,CVLOO_RMSE,test_RMSE,test_MAE,cov95,IS95,NLPD,elapsed_s
+mauna_loa,smt,Plain GP,w1*SE,1,smooth,[1.0],-640.577,0.46202,10.35704,8.76093,1.0,30.3679,3.5204,172.52
+mauna_loa,smt,Hand-Cooked GP,w1*PER[P=1.00]*SE + w2*RQ + w3*SE,4,periodic,"[0.6026, 0.1921, 0.2053]",-2575.808,0.26176,0.656,0.51937,1.0,11.1641,1.8819,172.52
+mauna_loa,smt,SMT Spectral Mixture,SpectralMixture(Q=2),2,periodic,"[0.0, 1.0]",-1632.942,0.29073,3.85806,3.15098,0.8,18.805,2.8771,172.52
+mauna_loa,smt,MAP-Elites (best BIC),w1*PER[P=1.00]*SE,2,periodic,[1.0],-2807.74,0.25569,0.57244,0.43034,1.0,4.9678,1.1736,172.52
+mauna_loa,smt,MAP-Elites (best CVLOO),w1*PER[P=1.00] + w2*SE,2,periodic,"[0.7673, 0.2327]",-2685.844,0.25405,0.75093,0.60555,1.0,10.6773,1.8639,172.52
+traffic,smt,Plain GP,w1*SE,1,smooth,[1.0],651.671,0.06827,196.94191,173.30841,0.7917,812.3581,7.96,16.38
+traffic,smt,Hand-Cooked GP,w1*M32 + w2*PER[P=1.00]*SE,3,periodic,"[0.7688, 0.2312]",454.645,0.03781,56.72972,46.03202,1.0,318.9227,5.4126,16.38
+traffic,smt,SMT Spectral Mixture,SpectralMixture(Q=2),2,periodic,"[0.2456, 0.7544]",594.109,0.05724,78.4508,63.62066,0.75,476.2357,5.8173,16.38
+traffic,smt,MAP-Elites (best BIC),w1*PER[P=1.00] + w2*SE,2,periodic,"[0.2302, 0.7698]",376.969,0.03109,48.0573,40.4247,1.0,337.3422,5.3454,16.38
+hale_wingtip_ep0,smt,Plain GP,w1*SE,1,smooth,[1.0],-356.624,0.02597,0.28823,0.25738,1.0,2.7575,0.6906,13.73
+hale_wingtip_ep0,smt,Hand-Cooked GP,w1*M32 + w2*PER[P=1.00]*SE,3,periodic,"[0.0012, 0.9988]",-834.379,0.00697,0.4123,0.38292,1.0,4.7556,0.9902,13.73
+hale_wingtip_ep0,smt,SMT Spectral Mixture,SpectralMixture(Q=2),2,periodic,"[0.4868, 0.5132]",-982.606,0.00596,0.92931,0.79056,0.7935,3.6448,1.3736,13.73
+hale_wingtip_ep0,smt,MAP-Elites (best BIC),w1*M52,1,smooth,[1.0],-1080.101,0.00448,0.67198,0.6005,1.0,5.4,1.188,13.73
+damped_flutter_damped,sklearn,Plain GP,w1*SE,1,smooth,[],-50.998,0.03049,0.08382,0.06717,1.0,3.7364,0.7803,11.9
+damped_flutter_damped,sklearn,Hand-Cooked GP,w1*EXPD*PER[P=1.00],2,nonstationary,[],-145.257,0.02012,0.00473,0.00418,1.0,0.077,-2.9821,11.9
+damped_flutter_damped,sklearn,MAP-Elites (best BIC),w1*EXPD*PER[P=1.03],2,nonstationary,[],-145.257,0.02012,0.00473,0.00418,1.0,0.077,-2.9821,11.9
+damped_flutter_growth,sklearn,Plain GP,w1*SE,1,smooth,[],78.192,0.1496,11.12486,9.35827,0.65,83.3155,4.4343,10.72
+damped_flutter_growth,sklearn,Hand-Cooked GP,w1*EXPG*PER[P=1.00],2,nonstationary,[],-27.729,0.08697,0.1275,0.10017,1.0,0.5489,-0.6979,10.72
+damped_flutter_growth,sklearn,MAP-Elites (best BIC),w1*EXPG*PER[P=1.03],2,nonstationary,[],47.161,0.10308,0.46098,0.36396,0.75,2.877,0.9268,10.72
+hale_ringdown_wingtip,sklearn,Plain GP,w1*SE,1,smooth,[],-256.758,0.00345,0.46785,0.41323,1.0,2.8178,0.5797,14.75
+hale_ringdown_wingtip,sklearn,Hand-Cooked GP,w1*EXPD*PER[P=0.90],2,nonstationary,[],-261.027,0.00332,0.1723,0.13624,0.0327,5.2171,1963.8219,14.75
+hale_ringdown_wingtip,sklearn,MAP-Elites (best BIC),w1*PER[P=0.70] + w2*SE,2,periodic,[],-294.026,0.00113,0.50992,0.47905,1.0,2.9353,0.6462,14.75

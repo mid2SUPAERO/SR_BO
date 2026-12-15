@@ -1,0 +1,21 @@
+========================================================================
+ECCOMAS AeroBest 2027 - Abstract Submission (Plain Text for Online Form)
+Deadline: 18 December 2026 | Conference: 23-25 March 2027, Ponta Delgada, Azores
+========================================================================
+
+TITLE:
+Automated Gaussian Process Kernel Cooking via Weighted Expression Trees and MAP-Elites for Aerospace and Time-Series Forecasting
+
+AUTHORS (order to be confirmed among co-authors):
+Paul Saves (1, 2), Giorgia Nadizar (1), Joseph Morlier (3)
+
+AFFILIATIONS:
+1: IRIT, UMR 5505 CNRS, Université de Toulouse / Université Toulouse Capitole, Toulouse, France
+2: UMMISCO, IRD, Sorbonne Université, Paris, France
+3: ICA, ISAE-SUPAERO, Université de Toulouse, CNRS, INSA, Mines Albi, Toulouse, France
+
+KEYWORDS:
+Gaussian processes, Kernel composition, Symbolic regression, MAP-Elites, Spectral mixture kernels, Aeroelastic flutter, Surrogate Modeling Toolbox (SMT)
+
+ABSTRACT (255 words, ready to paste into the online submission form):
+Gaussian process (GP) surrogates are widely used in aerospace design optimization and physical forecasting because they combine nonlinear prediction with closed-form uncertainty quantification. In practice, however, extrapolation performance depends strongly on choosing an appropriate covariance kernel. Standard stationary kernels often collapse toward a flat mean outside the training interval, whereas hand-crafted composite kernels require substantial domain expertise and careful frequency initialization. Building on our recent user-defined kernel composition library in the Surrogate Modeling Toolbox (SMT), this work automates kernel design ("kernel cooking") as a bilevel symbolic regression problem. We represent candidate covariance structures as depth- and width-bounded weighted expression trees combining additive and multiplicative leaves, including rational quadratic, periodic, spectral mixture, and non-stationary exponential envelope kernels. In the inner problem, branch weights and kernel hyperparameters are fitted jointly by maximum likelihood, and exact analytical leave-one-out cross-validation (CVLOO) is extracted from the fitted Cholesky factor without refitting. In the outer loop, a two-dimensional MAP-Elites search explores kernel trees across complexity and smoothness niches, producing a diverse archive of interpretable models rather than a single black-box fit. Across canonical benchmarks and aerospace dynamics (Mauna Loa CO2 concentrations, airline passenger traffic, analytical damped and growing aeroelastic flutter, and High-Altitude Long-Endurance [HALE] wing gust responses), the automated search reduces extrapolation RMSE by 18x to 24x on analytical flutter over default GPs, matches or surpasses hand-crafted composite recipes on Mauna Loa (0.57 vs. 0.66 RMSE) and airline traffic (48.1 vs. 56.7 RMSE), and highlights the open challenge of multi-regime aeroelastic transients. Open-source code and reproducible benchmarks are hosted at https://github.com/mid2SUPAERO/SR_BO.

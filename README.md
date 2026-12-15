@@ -1,131 +1,119 @@
-# SR_BO — Symbolic Regression × Bayesian Optimization
+# SR_BO — Symbolic Regression × Bayesian Optimization & Bilevel Kernel Cooking
 
-This folder holds three related pieces of work. They form one path:
+Collaborative research repository (**ISAE-SUPAERO · IRIT · AeroBest 2027**) on **automated Gaussian Process (GP) kernel design** via **Symbolic Regression (SR)**, **weighted kernel trees**, **Spectral Mixture kernels in SMT**, and **MAP-Elites** quality-diversity search, combining earlier SR ⇄ BO tutorials (`sr_bo_tutorial1/`, `sr_bo_tutorial2/`) and AeroBest 2025 benchmarks (`Aerobest25/`).
 
-1. **`sr_bo_tutorial1/`**: symbolic regression (SR) used *inside* Bayesian optimization (BO).
-2. **`sr_bo_tutorial2/`**: the roles swapped. BO drives the SR search, and SR designs the GP kernel.
-3. **`Aerobest25/`**: the SMT kernel tutorial (AEROBEST 2025), benchmarked against an LSTM. A second version applies the kernel-SR pipeline of Tutorial 2 to real time series.
+---
 
-```
+## Repository Structure
+
+```text
 SR_BO/
-├── README.md                     ← this file
-├── sr_bo_tutorial1/              Tutorial 1: SR inside BO (SR-trend kriging + tunable EI)
-│   ├── sr_bo_tutorial.ipynb      main notebook
-│   ├── sr_bo_tutorial.py         same notebook as a plain Python script (jupytext "percent" format)
-│   ├── sr_bo_tutorial.tex        companion LaTeX note
-│   ├── sr_bo_tutorial.pdf        compiled note
-│   └── figs/f1.png … f9.png      figures exported from the notebook, used by the .tex
-├── sr_bo_tutorial2/              Tutorial 2: BO as SR's search engine, SR as kernel designer
-│   ├── sr_bo_v2_kernels.ipynb    main notebook
-│   ├── sr_bo_v2_kernels.tex      companion LaTeX note
-│   ├── sr_bo_v2_kernels.pdf      compiled note
-│   └── figs/f1.png … f5.png      figures exported from the notebook, used by the .tex
-└── Aerobest25/                   AEROBEST 2025: SMT kernel engineering + benchmark
-    ├── SMT_Kernel_tutorial_benchmark.ipynb          kernel tutorial + GP vs LSTM benchmark
-    ├── SMT_Kernel_tutorial_benchmark_FirstTrySR.ipynb   same, plus "kernel cooking" by SR
-    └── airline-passengers.csv    airline dataset (144 months, 1949–1960), local copy
+├── README.md                          # Project overview, benchmark results & quickstart
+├── pyproject.toml                     # Installable package metadata (`pip install -e .`)
+├── requirements.txt                   # Core Python dependencies (SMT, egobox, scipy, sklearn, sympy)
+├── .gitignore
+├── src/
+│   └── sr_bo/                         # Modular Kernel Cooking Python library
+│       ├── datasets.py                # Unified offline loaders + NOAA / TSDL hooks
+│       ├── kernels.py                 # SMT RatQuad, SpectralMixture, WeightedSum + sklearn ExpEnvelope
+│       ├── kernel_sr.py               # Bounded weighted kernel trees & 2D MAP-Elites (BIC + exact CVLOO)
+│       ├── metrics.py                 # RMSE, MAE, R2, cov95, IS95, NLPD, exact analytical CVLOO (SMT & sklearn)
+│       └── baselines.py               # Plain GP, expert Hand-Cooked GP, SMT Spectral Mixture GP
+├── data/                              # Self-contained offline CSV benchmark datasets (see data/README.md)
+│   ├── mauna_loa_co2.csv              # Mauna Loa monthly CO2 (1958–2002, 521 pts)
+│   ├── airline_traffic.csv            # Airline Passenger Traffic (1949–1960, 144 pts, Box-Jenkins / TSDL)
+│   ├── damped_flutter.csv             # Analytical damped & growing aeroelastic flutter (train [0,5], test [5.15,8])
+│   ├── hale_gust_response.csv         # Real HALE wing aeroelastic gust trajectories (extracted from HALE.pickle)
+│   ├── sinc_1d.csv                    # Cardinal sine benchmark (AeroBest 2025)
+│   └── legacy/                        # Archived raw attachments (co2.dat, stl_co2.csv, AirPassengers.html)
+├── experiments/                       # Reproducible benchmark scripts & verified outputs
+│   ├── run_benchmark.py               # Unified CLI runner across all test cases
+│   ├── exp_mauna_loa.py               # Mauna Loa CO2 (SMT weighted trees + MAP-Elites)
+│   ├── exp_traffic.py                 # Airline Passenger Traffic (log-space SMT + MAP-Elites)
+│   ├── exp_damped_flutter.py          # Analytical damped/growing flutter + HALE wing gust & ringdown
+│   └── results/                       # Verified summary CSV/JSON, MAP-Elites archives & forecast figures
+├── paper/                             # ECCOMAS AeroBest 2027 abstract & LaTeX manuscript
+│   ├── abstract_aerobest2027.txt      # Plain-text abstract ready for online portal (deadline Dec 18, 2026)
+│   ├── main.tex                       # Full-paper skeleton (AeroBest_paper.cls) with verified tables & figures
+│   ├── references.bib                 # Verified BibTeX bibliography (DOIs & URLs)
+│   ├── AeroBest_paper.cls             # Official ECCOMAS AeroBest LaTeX class (updated for 2027)
+│   └── figures/                       # Synced forecast figures from experiments/results/
+├── notebooks/                         # Reference & legacy tutorial notebooks / scripts
+│   ├── kernel_cookbook.ipynb
+│   ├── SMT_Kernel_tutorial.ipynb
+│   ├── SMT_Kernel_Hale.ipynb
+│   ├── CO2_data_modelisation.py
+│   └── hale_periodic_gp.py
+├── sr_bo_tutorial1/                   # Tutorial 1: SR inside BO (SR-trend kriging + tunable EI)
+├── sr_bo_tutorial2/                   # Tutorial 2: BO as SR's search engine & SR as GP kernel designer
+└── Aerobest25/                        # AeroBest 2025 SMT kernel benchmarks (GP vs LSTM vs FirstTrySR)
 ```
 
 ---
 
-## 1. `sr_bo_tutorial1/` — Symbolic Regression meets Bayesian Optimization
+## Key Methodological Building Blocks (`src/sr_bo/`)
 
-**Idea.** Two simple changes to EGO (Efficient Global Optimization):
-
-* **SR-trend kriging.** SR fits a closed-form law $g_{SR}(x)$ on the data collected so far. A GP fits the residuals $r_i = y_i - g_{SR}(x_i)$. The prediction is $\hat y = g_{SR} + \mu_r$ and the uncertainty is $\hat\sigma = \sigma_r$. SR gives an interpretable trend, and the GP gives the uncertainty that EI needs.
-* **Tunable Expected Improvement.** A weighted EI with an improvement margin:
-  $\mathrm{EI}_{w,\xi} = 2[\,w(f_{min}-\hat y-\xi)\Phi(z) + (1-w)\hat\sigma\varphi(z)\,]$.
-  With $w=0.5,\ \xi=0$ this is classical EI. $w\to0$ explores and $w\to1$ exploits. Constant, linear and cyclic schedules for $w$ are provided.
-
-| File | Content |
-|---|---|
-| `sr_bo_tutorial.ipynb` | The tutorial notebook. Run this one. |
-| `sr_bo_tutorial.py` | Script version of the notebook (cells marked `# %%`). Useful for diffs, or for running without Jupyter. Can be re-paired with the notebook using `jupytext`. |
-| `sr_bo_tutorial.tex` / `.pdf` | Companion note: motivation, kriging and EI background, PySR, the weighted EI and its schedules, SR-trend kriging and why it needs safeguards, constraints, implementation (subclassing SMT `EGO`, PySR set-up, EGOBOX ask–tell loop, fallback SR), examples, take-aways and exercises. |
-| `figs/f1.png … f9.png` | Notebook figures included in the note. Among them: the EI family (f1), Forrester 1D runs (f3), Branin 2D (f5), constrained Forrester (f7), Gramacy constrained 2D (f8, f9). |
-
-**Notebook sections**
-
-| § | Problem | Dim. | Constraints | BO library |
-|---|---|---|---|---|
-| 0 | Setup, SR wrappers (`PySRSurrogate`, fallback `DictSR`), `ei_family` and weight schedules | – | – | – |
-| 1 | Effect of $w$ and $\xi$ on a toy GP | 1D | – | SMT `KRG` |
-| 2 | Forrester function + convergence over random DOEs | 1D | none | SMT `EGO` subclassed (`TunableEGO`, `SRTunableEGO`) |
-| 3 | Branin function (3 global minima) | 2D | none | SMT `EGO` subclassed |
-| 4.1 | Forrester s.t. $\sin(10x)+0.2\le0$ | 1D | 1 | egobox `Egor` + custom ask–tell loop on `Gpx` |
-| 4.2 | Gramacy et al. (2016) toy problem | 2D | 2 | egobox `Egor` + `Gpx` |
-| 5 | Take-aways | | | |
-
-Main take-aways: $w$ is one interpretable knob for exploration and exploitation. $\xi$ depends on the scale of $y$, so give it as a fraction of the observed range. **Cap the SR complexity with the sample size**, because when SR interpolates, $\sigma_r\to0$ and exploration collapses. The constraint laws found by SR are a useful by-product for engineers.
+1. **Weighted Kernel Trees (`WeightedSum` in SMT & weighted additive trees in `sklearn`):**
+   $$K_{\text{tree}}(d) = \frac{\sum_{j=1}^{M} w_j \prod_{\ell=1}^{D_j} K_{j,\ell}(d)}{\sum_{j=1}^{M} w_j}, \qquad 1 \le M \le W_{\max},\quad 1 \le D_j \le D_{\max}.$$
+   Complexity is controlled directly via width ($W_{\max}$) and depth ($D_{\max}$) bounds, while branch weights $w$ and kernel hyperparameters $\theta$ are fitted **jointly** in the inner bilevel maximum-likelihood problem.
+2. **Native Spectral & Non-Stationary Kernels:**
+   - **SMT (`smt >= 2.10`):** `RatQuad`, **`SpectralMixture`** (Wilson & Adams, ICML 2013, initialized from the detrended FFT periodogram), and **`WeightedSum`** alongside `PowExp`, `Matern32`, `Matern52`, and `SquarSinExp`.
+   - **Non-stationary envelopes (`sklearn`):** analytic-gradient **`ExpEnvelope`** (`EXPD` / `EXPG`, $k(t,t') = e^{\pm\lambda(t+t')}$) for damped and growing aeroelastic flutter extrapolation.
+3. **2D MAP-Elites Quality-Diversity Search (`BIC` + Exact Analytical `CVLOO`):**
+   Maintains an archive of top kernel trees indexed by `(complexity = n_leaves, smoothness ∈ {rough, smooth, periodic, nonstationary})`, scoring both **BIC / log-marginal likelihood** and **exact analytical Dubrule/Kriging Leave-One-Out CV** (`exact_cvloo_smt` / `exact_cvloo_sklearn`) with zero extra GP refits.
 
 ---
 
-## 2. `sr_bo_tutorial2/` — SR ⇄ BO, version 2: swapping the roles
+## Verified Benchmark Results (`experiments/results/benchmark_summary.csv`)
 
-Test case: the growing damped sine of `GPdampedsine.ipynb`,
-$y = e^{0.4t}\sin(2\pi t) + \varepsilon$, $\varepsilon\sim\mathcal N(0,0.1^2)$. There are 40 training points on $[0,5]$ and an extrapolation test on $[5,8]$. A stationary kernel cannot extrapolate the growing amplitude. The best hand-picked kernel (`ExpSineSquared × DotProduct`) reaches a test MSE of about 24.
+Reproduced offline with `python experiments/run_benchmark.py --budget 14 --n-start 2 --seed 42` (`budget=18, n_start=3` for the 3 fast `sklearn` flutter cases):
 
-| File | Content |
-|---|---|
-| `sr_bo_v2_kernels.ipynb` | The notebook (Parts A and B below). |
-| `figs/f1.png … f5.png` | Notebook figures included in the note (`\graphicspath{{figs/}}`): training data and extrapolation region (f1), distribution of $J$ over the 1200 template structures (f2), best $J$ vs evaluations for BO / GA / random search (f3), BIC vs test MSE of every kernel visited by the evolutionary search (f4), extrapolation on $[5,8]$ with 95% bands: hand-picked vs evolved vs compiled kernel (f5). |
-| `sr_bo_v2_kernels.tex` / `.pdf` | Companion note: the problem, Part A (why BO-over-SR is hard, the template, the bilevel objective and parsimony, searchers at equal budget), Part B (kernels are expressions, the missing exponential-envelope leaf, evolutionary kernel SR, compiling an SR expression into a kernel), discussion. |
+| Benchmark Case | Backend | Plain GP RMSE | Hand-Cooked GP RMSE | SMT Spectral Mix. RMSE | MAP-Elites (best BIC) RMSE | MAP-Elites Best BIC Kernel Tree | Cov95 | Exact CVLOO (MAP-Elites) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- | :---: | :---: |
+| **Mauna Loa CO₂** (1958–2002) | `smt` | 10.357 | 0.656 | 3.858 | **0.572** *(IS95 4.97)* | `w1*PER[P=1.00]*SE` | 1.00 | 0.256 *(best LOO: 0.254)* |
+| **Airline Traffic** (1949–1960, TSDL) | `smt` | 196.94 | 56.73 | 78.45 | **48.06** | `w1*PER[P=1.00] + w2*SE` | 1.00 | 0.031 (log) |
+| **Damped Flutter** ($e^{-0.35t}\sin 2\pi t$) | `sklearn` | 0.0838 | **0.0047** | — | **0.0047** *(IS95 0.077)* | `w1*EXPD*PER[P=1.03]` | 1.00 | 0.0201 |
+| **Growing Flutter** ($e^{+0.40t}\sin 2\pi t$) | `sklearn` | 11.125 | **0.1275** | — | **0.4610** *(24× vs Plain)* | `w1*EXPG*PER[P=1.03]` | 0.75 | 0.1031 |
+| **HALE Post-Gust Ringdown** (wingtip) | `sklearn` | 0.4679 | **0.1723** | — | 0.5099 | `w1*PER[P=0.70] + w2*SE` | 1.00 | 0.0011 |
+| **HALE Full Gust Ep. 0** (wingtip) | `smt` | **0.2882** | 0.4123 | 0.9293 | 0.6720 | `w1*M52` | 1.00 | 0.0045 |
 
-**Part A — BO as SR's search engine (hard).** A fixed grammar template is turned into 5 categorical variables, which gives 1200 structures. The constants are fitted inside the objective (bilevel). `egobox.Egor` with `ENUM` variables is compared with a small GA and with random search at equal budget. The whole landscape is evaluated once and cached in `template_landscape_1d_v2.pkl` (created on the first run), so every searcher's result can be ranked exactly.
-
-**Part B — SR designs the GP kernel (easier).**
-* B0: a non-stationary `ExpEnvelope` kernel (`EXPG`) is added to the kernel grammar.
-* B1: baselines, the best hand-picked kernels of the original notebook.
-* B2: evolutionary SR over kernel trees (at most 4 leaves, with + and ×), scored by BIC. In the spirit of Duvenaud et al. 2013.
-* B3: an SR expression is *compiled* into a kernel. Each product factor becomes a kernel factor, and the SR constants become the initial hyperparameters.
-* B4: side-by-side extrapolation and a summary table (BIC and test MSE).
-
-Main take-aways: SR → kernel pays off. The search finds `EXPG × PER`, which is the true structure, and it extrapolates far better. Compiling the expression gives that structure in one shot. BO over a template beats random search and the GA, but only modestly. Free-form expressions would need better GP representations of expressions, which is still open research.
+**Key insights from these runs:**
+- On **Mauna Loa** and **Airline Traffic**, bilevel MAP-Elites over SMT weighted kernel trees **outperforms both Plain GP and the hand-crafted AeroBest 2025 expert recipes** in forecast RMSE (and achieves 4.97 Interval Score on Mauna Loa vs. 11.16 hand-cooked). On Mauna Loa, BIC selects multiplicative `PER*SE` (0.572 RMSE) whereas exact CVLOO slightly prefers additive `PER + SE` (0.254 vs. 0.256 CVLOO, 0.751 RMSE), illustrating the value of logging both criteria in the archive.
+- On **Analytical Damped & Growing Flutter**, once equilibrium mean-centering is disabled for non-stationary leaves, **both** BIC and exact analytical CVLOO automatically recover the true physical envelopes (`EXPD*PER` and `EXPG*PER`), cutting extrapolation RMSE by **18×–24×** over a plain GP.
+- On **Real HALE Aeroelastic Wing Ringdown** (`HALE_50_2st2m_unitloads_tr.pickle`), the damped flutter kernel `EXPD*PER` reduces extrapolation RMSE by **2.7×** (`0.468 → 0.172`), while both the short-window ringdown (47 training points) and full gust transient motivate changepoint and multi-mode non-stationary kernels as our next step.
 
 ---
 
-## 3. `Aerobest25/` — SMT kernel tutorial (AEROBEST 2025)
+## ECCOMAS AeroBest 2027 Manuscript (`paper/`)
 
-Based on the SMT Kernels tutorial by N. Gonel, P. Saves (ONERA/DTIS/M2CI) and J. Morlier (ISAE-SUPAERO, ICA). The tutorial dates from October 2025 (SMT 2.10) and was updated in April 2026 for SMT 2.13 and numpy 2.4.
-
-| File | Content |
-|---|---|
-| `SMT_Kernel_tutorial_benchmark.ipynb` | **(1) Kernel tutorial:** Mauna Loa CO₂ forecasting with SMT `KRG`. It defines a custom `Rat_quad` (rational quadratic) kernel by subclassing `Kernel`, builds the composite kernel `Matern32 + SquarSinExp·PowExp + Rat_quad`, and forecasts. **(2) Benchmark:** *GP plain* (SMT defaults) vs *GP cooked* (hand-built composite kernel) vs *LSTM* (PyTorch, with a recursive forecaster) on two test cases. Mauna Loa CO₂ trains on 80% and forecasts the last 20%. Airline passengers trains on 96 months and forecasts 48, with the GP on $\log y$. Results are given as RMSE and interval score. |
-| `SMT_Kernel_tutorial_benchmark_FirstTrySR.ipynb` | Everything above, **plus kernel cooking by symbolic regression**, with the pipeline of Tutorial 2: (1) SR on the training data (PySR if available, otherwise the BO-driven template SR of v2 through `egobox`); (2) the SR law is compiled into trend + envelope + SMT kernel tree; (3) evolutionary kernel SR over SMT kernel trees, seeded by the compiled tree, with forecast validation. It ends with a diagnostic that scores the hand-made recipes with the same BIC, to explain why SR does not match the expert's RMSE. |
-| `airline-passengers.csv` | Monthly airline passengers in thousands, 1949-01 → 1960-12 (columns `Month`, `Passengers`). The notebooks download it from GitHub first and use this copy when offline. |
-
-Main findings (FirstTrySR notebook):
-* Kernel cooking is what makes the GP forecast. Without it, $\theta\to0$ and the GP ignores the yearly cycle and is over-confident. The hand-cooked kernel cuts the error 2–5×.
-* Cooking includes initialisation. SMT standardises inputs, so a period $P$ must be entered as $\theta=\pi\,\mathrm{std}(t)/P$.
-* SR finds the yearly period with no hint (1.000 and 1.006 years). It gives the best-calibrated models: on Mauna Loa its interval score is about 7.5, against 11.7 hand-cooked and 62.6 plain. The expert keeps the best RMSE.
-* The remaining gap comes from the **trend**, not the kernel. The SR-evolved kernel with the expert's quadratic trend matches the expert on Mauna Loa.
+- **Plain-text abstract (deadline 18 Dec 2026):** [`paper/abstract_aerobest2027.txt`](paper/abstract_aerobest2027.txt)
+- **Full paper draft (deadline 19 Feb 2027):** [`paper/main.tex`](paper/main.tex) + [`paper/references.bib`](paper/references.bib) using the official [`AeroBest_paper.cls`](paper/AeroBest_paper.cls) template (compile with `cd paper && make` or upload `paper/` to Overleaf).
 
 ---
 
-## How the three parts connect
-
-```
-Tutorial 1  SR inside BO         g_SR(x) + GP(residuals)  →  tunable EI  →  EGO / EGOBOX
-     │
-Tutorial 2  roles swapped        A: BO searches SR structures
-     │                           B: SR searches / compiles GP kernels
-     │
-Aerobest25  application          hand-cooked SMT kernels vs plain GP vs LSTM
-                                 + (FirstTrySR) Tutorial-2 kernel SR on real time series
-```
-
-## Installation
+## Quickstart & Installation
 
 ```bash
-pip install smt egobox pysr sympy scipy matplotlib scikit-learn joblib   # tutorials 1 & 2
-pip install polars pandas torch statsmodels                              # Aerobest25 notebooks
-python -c "import pysr"   # first import installs Julia + SymbolicRegression.jl
+pip install -r requirements.txt
+pip install -e .
+
+# Run the unified benchmark suite (all 6 core cases, 100% offline)
+python experiments/run_benchmark.py
+
+# Or run individual test cases
+python experiments/exp_mauna_loa.py
+python experiments/exp_traffic.py
+python experiments/exp_damped_flutter.py
 ```
 
-PySR needs Julia. If Julia cannot be installed (offline machine, firewall), the notebooks fall back on their own: Tutorial 1 uses a small sparse-dictionary SR (OMP, in the style of SINDy), and the Aerobest FirstTrySR notebook uses the template SR of Tutorial 2. In Tutorial 1, set `SR_BACKEND = "pysr"` to force PySR. The Mauna Loa data comes from OpenML (`data_id=41187`), with `statsmodels.datasets.co2` as the offline fallback.
+### External Data Extensions (TSDL & Carl Rasmussen Climate Note)
+- **TSDL (648 classic series, `FinYang/tsdl`):** export any series (e.g., road/internet `traffic`, `airline`, `mauna`) from R as 2-column CSV and load via `sr_bo.load_tsdl_csv("path/to/series.csv")` (see `data/README.md`).
+- **Up-to-date NOAA Mauna Loa CO₂ (1958–present):** `sr_bo.datasets.fetch_noaa_mauna_loa()` (complementing Carl Rasmussen's climate note [`onepointfive.html`](https://mlg.eng.cam.ac.uk/carl/climate/onepointfive.html)).
 
-## Suggested reading order
+---
 
-1. `sr_bo_tutorial1/sr_bo_tutorial.pdf`, then the notebook.
-2. `sr_bo_tutorial2/sr_bo_v2_kernels.pdf`, then the notebook.
-3. `Aerobest25/SMT_Kernel_tutorial_benchmark.ipynb`, then `..._FirstTrySR.ipynb`.
+## Background Tutorials & Earlier Work
+
+1. **`sr_bo_tutorial1/`**: SR inside BO (*SR-trend kriging* $g_{\text{SR}}(x) + \mathcal{GP}(\text{residuals})$ + tunable Expected Improvement on Forrester, Branin, and constrained Gramacy).
+2. **`sr_bo_tutorial2/`**: Swapping the roles — BO (`egobox.Egor`) over a discrete SR grammar template, and evolutionary SR / expression compilation in kernel space on growing damped sine.
+3. **`Aerobest25/`**: AeroBest 2025 SMT kernel tutorial (Gonel, Saves & Morlier, arXiv:2507.09694) benchmarked against a PyTorch LSTM and initial SR kernel cooking (`FirstTrySR`).

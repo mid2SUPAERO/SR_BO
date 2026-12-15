@@ -1,0 +1,7 @@
+n_leaves,smoothness,kernel_tree,weights,log_ML,BIC,CVLOO_RMSE,CVLOO_NLPD,n_params
+1,periodic,w1*SM[P=1.00],[1.0],-285.197,602.345,0.05823,1.5914,7
+1,rough,w1*M32,[1.0],-283.991,590.803,0.06154,1.2455,5
+1,smooth,w1*SE,[1.0],-296.95,616.722,0.0684,0.6503,5
+2,periodic,w1*PER[P=1.00] + w2*SE,"[np.float64(0.2302), np.float64(0.7698)]",-167.945,376.969,0.03109,2.165,9
+3,periodic,w1*M52 + w2*PER[P=1.00]*SE,"[np.float64(0.7607), np.float64(0.2393)]",-202.465,450.573,0.03774,3.2672,10
+4,rough,w1*M52 + w2*RQ*SE + w3*SE,"[np.float64(0.9186), np.float64(0.0814), np.float64(0.0)]",-283.41,621.591,0.06093,1.3782,12

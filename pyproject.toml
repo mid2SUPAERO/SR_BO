@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sr-bo"
+version = "0.2.0"
+description = "Symbolic Regression x Bayesian Optimization & Bilevel Kernel Cooking for Gaussian Processes (SMT / AeroBest 2027)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Paul Saves", email = "paul.saves@irit.fr" },
+    { name = "Joseph Morlier", email = "joseph.morlier@isae-supaero.fr" },
+    { name = "Giorgia Nadizar", email = "giorgia.nadizar@irit.fr" },
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "pandas>=2.0",
+    "matplotlib>=3.7",
+    "scikit-learn>=1.3",
+    "sympy>=1.12",
+    "smt>=2.10",
+]
+
+[project.optional-dependencies]
+bo = ["egobox>=0.30"]
+dl = ["torch>=2.0"]
+sr = ["pysr>=0.19"]
+all = ["egobox>=0.30", "torch>=2.0", "statsmodels>=0.14"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

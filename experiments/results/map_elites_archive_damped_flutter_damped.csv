@@ -1,0 +1,11 @@
+n_leaves,smoothness,kernel_tree,weights,log_ML,BIC,CVLOO_RMSE,CVLOO_NLPD,n_params
+1,nonstationary,w1*EXPG,[],-16.982,48.72,0.37007,0.4249,4
+1,periodic,w1*PER[P=1.03],[],-16.876,52.196,0.36865,0.421,5
+1,rough,w1*M32,[],11.15,-7.544,0.0854,-1.2814,4
+1,smooth,w1*SE,[],32.877,-50.998,0.03049,-2.0986,4
+2,nonstationary,w1*EXPD*PER[P=1.03],[],83.695,-145.257,0.02012,-2.4702,6
+2,periodic,w1*PER[P=1.03]*SE,[],59.496,-96.858,0.0244,-2.3479,6
+3,nonstationary,w1*EXPD*EXPG + w2*EXPG,[],-16.5,58.823,0.36985,0.4155,7
+3,periodic,w1*M32 + w2*PER[P=1.03]*SE,[],59.496,-89.48,0.0244,-2.3479,8
+4,nonstationary,w1*EXPD*PER[P=1.03] + w2*EXPG + w3*EXPG,[],83.216,-129.544,0.02046,-2.4561,10
+5,nonstationary,w1*EXPD*PER[P=1.03] + w2*EXPG + w3*LIN*M32,[],82.0,-123.423,0.02061,-2.4494,11
