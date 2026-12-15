@@ -1,0 +1,405 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tcolorbox}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{cleveref}
+
+\graphicspath{{figs/}}
+
+\newtheorem{proposition}{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\EI}{\mathrm{EI}}
+\newcommand{\PoF}{\mathrm{PoF}}
+\newcommand{\fmin}{f_{\min}}
+\newcommand{\gsr}{g_{\mathrm{SR}}}
+
+\definecolor{codebg}{RGB}{247,247,245}
+\lstset{
+  language=Python, basicstyle=\ttfamily\footnotesize, backgroundcolor=\color{codebg},
+  keywordstyle=\color{blue!60!black}\bfseries, commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{red!50!black}, frame=single, rulecolor=\color{black!15},
+  breaklines=true, showstringspaces=false, columns=fullflexible, xleftmargin=2pt, xrightmargin=2pt
+}
+
+\tcbset{colback=blue!3,colframe=blue!40!black,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt}
+
+\title{Symbolic Regression meets Bayesian Optimization\\[2pt]
+\large Pedagogical 1D/2D examples with PySR, SMT--EGO and EGOBOX,\\ and a tunable Expected Improvement}
+\author{Companion note to the notebook \texttt{sr\_bo\_tutorial.ipynb}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Bayesian optimization (BO) with Gaussian processes (GP, kriging) is the reference method to optimize expensive black-box functions, but its surrogate is not interpretable. Symbolic regression (SR) returns closed-form laws, but has no built-in uncertainty, so it cannot by itself decide where to sample next.
+This note shows a simple way to combine the two, \emph{SR-trend kriging}: SR supplies the mean trend, and a GP on the SR residuals supplies the correction and the uncertainty.
+We also show how to modify the Expected Improvement (EI) criterion with a weight $w$ and a margin $\xi$ that tune the exploration--exploitation trade-off.
+Four small examples (1D/2D, with and without constraints) use PySR for SR, the \texttt{EGO} application of SMT for unconstrained problems, and EGOBOX for constrained ones.
+Every formula in this note is implemented in the companion Jupyter notebook.
+\end{abstract}
+
+\tableofcontents
+
+%=====================================================================
+\section{Motivation}
+%=====================================================================
+
+Consider $\min_{\x\in\Omega} f(\x)$, possibly subject to $c_j(\x)\le 0$, $j=1,\dots,m$, where each evaluation is expensive (a simulation, an experiment). Two families of data-driven models are available:
+
+\begin{itemize}
+  \item \textbf{Kriging / GP}: flexible and calibrated. It gives a predictive mean $\hat y(\x)$ \emph{and} a standard deviation $\hat\sigma(\x)$, which is exactly what an acquisition function such as EI needs. It is a black box.
+  \item \textbf{Symbolic regression}: it searches a space of expressions (here with genetic programming in PySR~\cite{cranmer2023pysr}) for a compact formula $\gsr(\x)$ that trades accuracy against complexity. The result can be read, differentiated, extrapolated and checked against physics, but it carries no uncertainty.
+\end{itemize}
+
+The two are complementary. In the optimization loop below, SR \emph{learns the law} while BO \emph{decides where to sample}. The EI weight $w$ is the knob that controls how bold the sampling is.
+
+%=====================================================================
+\section{Background}
+%=====================================================================
+
+\subsection{Kriging in one paragraph}
+Given data $\mathcal D_n=\{(\x_i,y_i)\}_{i=1}^n$, ordinary/universal kriging models $y(\x)=\mathbf h(\x)^\top\bm\beta+Z(\x)$, where $\mathbf h$ is a regression basis (the \emph{trend}) and $Z$ is a zero-mean GP with covariance $s^2 k_\theta(\x,\x')$. With $\mathbf K=[k_\theta(\x_i,\x_j)]$, $\mathbf k(\x)=[k_\theta(\x,\x_i)]_i$ and $\mathbf H=[\mathbf h(\x_i)^\top]_i$, the predictor and its variance are
+\begin{align}
+\hat y(\x) &= \mathbf h(\x)^\top\hat{\bm\beta} + \mathbf k(\x)^\top\mathbf K^{-1}(\mathbf y-\mathbf H\hat{\bm\beta}),\\
+\hat\sigma^2(\x) &= \hat s^2\big(1-\mathbf k(\x)^\top\mathbf K^{-1}\mathbf k(\x)\big) + \text{(trend-estimation term)}.
+\end{align}
+The trend $\mathbf h$ is usually constant or polynomial. \Cref{sec:srk} replaces it with an SR expression.
+
+\subsection{Expected Improvement and EGO}
+Let $\fmin=\min_i y_i$ and $I(\x)=\max(0,\fmin-Y(\x))$ with $Y(\x)\sim\mathcal N(\hat y,\hat\sigma^2)$. Then~\cite{jones1998ego}
+\begin{equation}\label{eq:ei}
+\EI(\x)=\mathbb E[I(\x)]=(\fmin-\hat y)\,\Phi(z)+\hat\sigma\,\varphi(z),\qquad z=\frac{\fmin-\hat y}{\hat\sigma},
+\end{equation}
+where $\Phi$ and $\varphi$ are the standard normal CDF and PDF. EGO alternates: (i) fit kriging on $\mathcal D_n$; (ii) $\x_{n+1}=\arg\max\EI$; (iii) evaluate $f(\x_{n+1})$ and append it to the data.
+
+The two terms of~\eqref{eq:ei} have a clear meaning, which follows from
+\begin{equation}
+\frac{\partial\EI}{\partial\hat y}=-\Phi(z)<0,\qquad \frac{\partial\EI}{\partial\hat\sigma}=\varphi(z)>0 .
+\end{equation}
+The first term rewards a low predicted value (\emph{exploitation}). The second rewards a high uncertainty (\emph{exploration}). EI fixes their relative weight once and for all.
+
+\subsection{Symbolic regression with PySR}
+PySR~\cite{cranmer2023pysr} evolves populations of expression trees built from user-chosen operators (e.g.\ \texttt{+ - * /}, \texttt{sin}, \texttt{square}). It returns a \emph{Pareto front} $\{(e_c,\ \mathcal L_c)\}$ of the best expression $e_c$ for each complexity $c$ (number of nodes), with loss $\mathcal L_c$. Its default selection uses the \emph{score}
+\begin{equation}
+\mathrm{score}_c=-\frac{\Delta\log\mathcal L}{\Delta c},
+\end{equation}
+which picks the ``elbow'' of the front. PySR runs on a Julia back-end (\texttt{SymbolicRegression.jl}). The notebook also has a lightweight fallback (\cref{sec:fallback}) for machines where Julia cannot be installed.
+
+%=====================================================================
+\section{A tunable Expected Improvement}\label{sec:wei}
+%=====================================================================
+
+\subsection{Weighted EI with an improvement margin}
+
+\begin{definition}[Weighted EI with margin]
+For $w\in[0,1]$ and $\xi\ge0$, with $u=\fmin-\hat y-\xi$ and $z=u/\hat\sigma$,
+\begin{equation}\label{eq:wei}
+\boxed{\;\EI_{w,\xi}(\x)=2\Big[w\,u\,\Phi(z)+(1-w)\,\hat\sigma\,\varphi(z)\Big]\;}
+\end{equation}
+\end{definition}
+
+This is the weighted EI of Sóbester, Leary and Keane~\cite{sobester2005wei}, scaled by $2$ so that $\EI_{0.5,0}=\EI$ exactly. The margin $\xi$ is the classical ``improvement must exceed $\xi$'' modification~\cite{jones2001taxonomy,lizotte2008}.
+
+\paragraph{Limits.}
+\begin{itemize}
+  \item $w=0$: $\EI_{0,\xi}=2\hat\sigma\varphi(z)$. This is pure exploration, damped only where $\hat y$ is far above $\fmin$.
+  \item $w=0.5$, $\xi=0$: standard EI.
+  \item $w=1$: $\EI_{1,\xi}=2u\Phi(z)$. This is (almost) pure exploitation. For $w>0.5$ the criterion can become \emph{negative} where $\hat y>\fmin$; this is harmless for the $\arg\max$.
+\end{itemize}
+
+\begin{proposition}[Sensitivities]
+With $A=w\,u\,\Phi(z)+(1-w)\hat\sigma\varphi(z)$ and using $\varphi'(z)=-z\varphi(z)$,
+\begin{equation}
+\frac{\partial A}{\partial \hat y}=-\Big[w\,\Phi(z)+(2w-1)\,z\,\varphi(z)\Big],\qquad
+\frac{\partial A}{\partial \hat\sigma}=\varphi(z)\Big[(1-w)+(1-2w)\,z^2\Big].
+\end{equation}
+\end{proposition}
+\begin{proof}
+$\partial_u A=w\Phi+wz\varphi+(1-w)\varphi'(z)=w\Phi+(2w-1)z\varphi$, and $\partial_{\hat y}=-\partial_u$. Also
+$\partial_{\hat\sigma}A=w u\varphi\,(-u/\hat\sigma^2)+(1-w)\big[\varphi+\hat\sigma\varphi'(z)(-u/\hat\sigma^2)\big]=-wz^2\varphi+(1-w)(1+z^2)\varphi$.
+\end{proof}
+At $w=0.5$ the sensitivities reduce to those of EI (up to the factor 2). Decreasing $w$ makes the criterion \emph{more} sensitive to $\hat\sigma$ (exploration) and \emph{less} sensitive to $\hat y$ (exploitation), and increasing $w$ does the opposite. This is the precise sense in which $w$ ``tunes the trade-off''.
+
+\paragraph{Margin $\xi$.} Increasing $\xi$ lowers $u$. Points whose mean is only slightly below $\fmin$ lose value, so uncertain points win. Because $\xi$ has the units of $f$, express it relative to the observed range, $\xi=\xi_r\,(\max_i y_i-\min_i y_i)$.
+
+\paragraph{Other members of the family.} The generalized EI $\mathbb E[I^g]$ of Schonlau, Welch and Jones~\cite{schonlau1998global} increases exploration with the exponent $g$. The lower confidence bound $\hat y-\kappa\hat\sigma$ and EGOBOX's WB2/WB2S criteria~\cite{bartoli2019,lafage2022egobox} are further alternatives. We keep \eqref{eq:wei} because its single parameter $w\in[0,1]$ is bounded and interpretable.
+
+\subsection{Weight schedules}
+A fixed $w$ is a bet. Two simple hedges are implemented:
+\begin{align}
+\text{linear (explore$\to$exploit):}\quad & w_k=w_0+(w_1-w_0)\,\frac{k}{K-1},\qquad k=0,\dots,K-1,\\
+\text{cyclic~\cite{sobester2005wei}:}\quad & w_k\in(0.1,0.5,0.9,0.1,0.5,0.9,\dots).
+\end{align}
+
+\Cref{fig:eifamily} shows the effect on a 5-point kriging model of the Forrester function. For $w\le0.5$ the next sample goes to the uncertain basin near $x\approx0.14$. For $w\ge0.7$ it goes next to the incumbent ($x\approx0.63$--$0.65$).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\linewidth]{f1.png}
+  \caption{Top: kriging on 5 samples of the Forrester function. Bottom: $\max(\EI_{w},0)$, normalized, for five weights; dotted lines mark each maximizer.}
+  \label{fig:eifamily}
+\end{figure}
+
+%=====================================================================
+\section{SR-trend kriging}\label{sec:srk}
+%=====================================================================
+
+\subsection{Model}
+Let $\gsr$ be the expression returned by SR on $\mathcal D_n$, and $r_i=y_i-\gsr(\x_i)$ the residuals. We fit a GP $(\mu_r,\sigma_r)$ on $\{(\x_i,r_i)\}$ and use
+\begin{equation}\label{eq:srk}
+\hat y(\x)=\gsr(\x)+\mu_r(\x),\qquad \hat\sigma(\x)\in\{\sigma_r(\x),\ \sigma_{\mathrm{raw}}(\x)\}.
+\end{equation}
+This is universal kriging whose trend basis is the \emph{discovered} law. If the law is exact, the residuals vanish and the GP adds nothing. If it is partial, the GP corrects it.
+
+\subsection{Why safeguards are needed}
+Plugging \eqref{eq:srk} into EI naively can fail in an instructive way. With few samples, SR can (nearly) \emph{interpolate} the data, or fit a law that is wrong between samples. The residuals are then tiny, $\sigma_r$ is tiny everywhere, and EI turns into pure, over-confident exploitation of a wrong formula. This bias acts \emph{on top of} $w$. The notebook shows a real occurrence in the constrained 1D example, where the search stalls at $x\approx0.334$. We use four cheap safeguards:
+
+\begin{enumerate}
+  \item \textbf{Complexity cap tied to $n$.} PySR: choose the best-score equation among those with complexity $\le c_0+n$. Fallback SR: at most $0.4\,n$ terms, selected by leave-one-out error.
+  \item \textbf{Honest uncertainty} (\texttt{sigma\_mode="raw"}, default). Take $\hat\sigma=\sigma_{\mathrm{raw}}$ from a GP fitted on the raw $y$. SR improves the \emph{mean}, while the \emph{uncertainty} still reflects data density. The alternative \texttt{"residual"} trusts SR fully.
+  \item \textbf{Prequential trust gate.} Before each new point is evaluated, store the forecasts of the hybrid mean and of the plain GP mean. The SR trend is used only while its mean absolute forecast error on the last 3 new points is $\le$ that of the plain GP. SR thus has to \emph{earn} trust by predicting points it has not seen. The gate does not depend on the SR back-end.
+  \item \textbf{Numerical hygiene.} Refit SR every $m$ iterations only (it is the costly step; PySR uses \texttt{warm\_start}), floor $\hat\sigma\ge10^{-3}\operatorname{std}(y)$, and drop duplicate samples before fitting a GP.
+\end{enumerate}
+
+\begin{algorithm}[t]
+\caption{SR-assisted EGO with tunable EI (unconstrained)}\label{alg:srego}
+\begin{algorithmic}[1]
+\Require DOE $\mathcal D_{n_0}$, budget $K$, schedule $w_k$, margin $\xi$, SR refit period $m$
+\For{$k=0,\dots,K-1$}
+  \If{a forecast for the last point exists} update the hybrid and plain forecast errors \EndIf
+  \If{$k \bmod m=0$} $\gsr\gets\mathrm{SR}(\mathcal D_n)$ with complexity cap \EndIf
+  \State fit GP on residuals $y_i-\gsr(\x_i)$ and GP on raw $y_i$
+  \State trust $\gets$ (hybrid forecast error $\le$ plain forecast error)
+  \State $\hat y\gets$ trust ? $\gsr+\mu_r$ : $\mu_{\mathrm{raw}}$; \quad $\hat\sigma\gets\sigma_{\mathrm{raw}}$
+  \State $\x_{n+1}\gets\arg\max_{\x}\EI_{w_k,\xi}(\x)$ \Comment{multistart}
+  \State store forecasts $\hat y(\x_{n+1})$, $\mu_{\mathrm{raw}}(\x_{n+1})$; evaluate $y_{n+1}=f(\x_{n+1})$; $n\gets n+1$
+\EndFor
+\State \Return best sample, final $\gsr$ (interpretable law)
+\end{algorithmic}
+\end{algorithm}
+
+%=====================================================================
+\section{Constraints}\label{sec:cstr}
+%=====================================================================
+
+Each constraint $c_j$ gets its own surrogate $(\hat c_j,\hat\sigma_{c_j})$, again SR-trend kriging. We use the probability of feasibility~\cite{schonlau1998global,sasena2002}
+\begin{equation}
+\PoF(\x)=\prod_{j=1}^m\Phi\!\left(\frac{-\hat c_j(\x)}{\hat\sigma_{c_j}(\x)}\right),
+\end{equation}
+and the feasibility-weighted tunable criterion
+\begin{equation}\label{eq:cwei}
+a(\x)=\begin{cases}\PoF(\x) & \text{if no feasible sample is known (feasibility first)},\\[2pt]
+\EI_{w,\xi}(\x)\,\PoF(\x) & \text{otherwise, with } \fmin=\min\{y_i:\ c_j(\x_i)\le 0\ \forall j\}.\end{cases}
+\end{equation}
+EGOBOX's \texttt{Egor} handles constraints natively. By default the infill sub-problem imposes $\hat c_j(\x)\le0$ on the surrogate means (\texttt{ConstraintStrategy.MC}). With \texttt{cstr\_infill=True} the criterion is also multiplied by the PoF. Its criteria (\texttt{EI}, \texttt{LOG\_EI}, \texttt{WB2}, \texttt{WB2S}) are implemented in Rust and cannot be replaced from Python. To use \eqref{eq:cwei} we therefore keep EGOBOX's GP, \texttt{egx.Gpx}, and write the ask--tell loop in Python (about 40 lines). As a side benefit, SR applied to the constraints returns \emph{closed-form constraint laws}, which are often what an engineer actually wants.
+
+%=====================================================================
+\section{Implementation}
+%=====================================================================
+
+\subsection{SMT: subclassing \texttt{EGO}}
+SMT's \texttt{EGO} computes its criterion in \texttt{EGO.EI(points, enable\_tunneling, x\_data)} and trains its surrogate in \texttt{EGO.\_train\_gpr(x, y)}. Overriding these two methods is enough. Everything else (LHS, multistart SLSQP, mixed-integer handling, bookkeeping) is reused.
+
+\begin{lstlisting}
+def ei_family(mu, sigma, fmin, w=0.5, xi=0.0):
+    imp = fmin - mu - xi
+    z = imp / sigma
+    return 2.0 * (w * imp * norm.cdf(z) + (1.0 - w) * sigma * norm.pdf(z))
+
+class TunableEGO(EGO):
+    def __init__(self, w=0.5, xi=0.0, w_schedule=None, sigma_floor=1e-3, **kw):
+        super().__init__(**kw)
+        self.w_schedule = w_schedule or (lambda k, n: w)
+        self.xi, self.sigma_floor, self.k, self.w_hist = xi, sigma_floor, -1, []
+
+    def _train_gpr(self, x, y):              # called once per EGO iteration
+        self.k += 1; self._y = y[:, :1]
+        self.w_hist.append(self.w_schedule(self.k, self.options["n_iter"]))
+        self.gpr.set_training_values(x, self._y); self.gpr.train()
+
+    def EI(self, points, enable_tunneling=False, x_data=None):   # override
+        mu = self.gpr.predict_values(points).ravel()
+        s = np.sqrt(np.maximum(self.gpr.predict_variances(points).ravel(), 0))
+        s = np.maximum(s, self.sigma_floor * np.std(self._y))
+        return ei_family(mu, s, self._y.min(), self.w_hist[-1], self.xi).reshape(-1, 1)
+
+ego = TunableEGO(w=0.2, fun=f, n_iter=12, xdoe=xdoe,
+                 surrogate=KRG(design_space=DesignSpace(xlimits), print_global=False))
+x_opt, y_opt, _, X, Y = ego.optimize(fun=f)
+\end{lstlisting}
+\texttt{SRTunableEGO} (in the notebook) inherits from it. It fits SR in \texttt{\_train\_gpr}, trains the KRG model on the residuals, adds $\gsr$ back in the prediction, and implements the raw-$\sigma$ option and the trust gate.
+
+\subsection{PySR configuration}
+\begin{lstlisting}
+from pysr import PySRRegressor
+sr = PySRRegressor(niterations=40, maxsize=15,
+        binary_operators=["+", "-", "*"], unary_operators=["sin", "square"],
+        model_selection="best", warm_start=True,
+        deterministic=True, parallelism="serial", random_state=0)
+sr.fit(X, y)
+eqs = sr.equations_                                   # Pareto front
+idx = eqs[eqs.complexity <= 5 + len(y)].score.idxmax() # complexity cap
+g = lambda X: sr.predict(X, index=idx); print(sr.sympy(index=idx))
+\end{lstlisting}
+Choose the operator set from domain knowledge. It is the most effective prior you can give SR.
+
+\subsection{EGOBOX: baseline and ask--tell loop}
+\begin{lstlisting}
+import egobox as egx
+# baseline: built-in constrained EGO
+egor = egx.Egor([[0., 1.], [0., 1.]], n_cstr=2, x_doe=xdoe, seed=0,
+                infill_strategy=egx.InfillStrategy.EI, cstr_infill=True)
+res = egor.minimize(fun, max_iters=25)        # fun: (n,nx) -> (n, 1+n_cstr)
+print(res.result.x_opt, res.result.y_opt)
+
+# custom criterion: egobox GPs on SR residuals + EI_{w,xi} * PoF
+gp = egx.Gpx.builder(seed=0).fit(X, y - g_sr(X))
+mu, sd = gp.predict(Xc, return_std=True)      # add g_sr(Xc) back to mu
+\end{lstlisting}
+
+\subsection{Fallback SR}\label{sec:fallback}
+When Julia is not available, the notebook uses a sparse-dictionary regressor in the spirit of SINDy~\cite{brunton2016sindy}. The library contains monomials up to a given degree and $\sin(kx_i)$, $\cos(kx_i)$ (optionally multiplied by monomials). Terms are selected by order-recursive matching pursuit, and the number of terms is chosen by leave-one-out error. It is far weaker than PySR (no nesting, no inner constants such as $\sin(12x-4)$ unless they expand into the library), but it makes the notebook runnable everywhere. \textbf{All figures and numbers in this note were produced with this fallback.} With PySR installed, the expressions (and possibly the SR-assisted results) will differ.
+
+%=====================================================================
+\section{Examples}
+%=====================================================================
+
+All runs use the same DOE across variants. The budgets are deliberately small, and the seed studies use only 3 DOEs: the examples are meant to be read and played with, not taken as a benchmark.
+
+\subsection{1D unconstrained: Forrester (SMT)}
+$f(x)=(6x-2)^2\sin(12x-4)$ on $[0,1]$. The global minimum is $f^\star=-6.0207$ at $x^\star=0.7572$, with a local minimum near $x=0.14$. DOE: 4 points, 12 iterations.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{f3.png}
+  \caption{Forrester: samples of six variants (squares: DOE; dots: iterates, darker = later). Orange: final $\gsr$.}
+  \label{fig:forr}
+\end{figure}
+
+All six variants reach $f^\star$ to better than $10^{-6}$ (\cref{fig:forr}). This problem is too easy to separate them on accuracy, so look at \emph{where} they sample. A counter-intuitive detail: after converging, $w=0.9$ scatters its last samples (left basin, right end). A likely explanation is that once the incumbent cannot be improved, the exploitation term $w\,u\,\Phi(z)$ is $\le0$ almost everywhere, so the small exploration term $(1-w)\hat\sigma\varphi(z)$ alone decides where to go. A large $w$ is ``exploitative'' only while improvement is still possible. The fallback SR history is instructive: it is constant at $n=4$, then $-13.8\,x^2\cos 3x+0.41$ at $n=7$, then several terms in $x^2\sin(11x)$ and $x^2\sin(12x)$ as data accumulate.
+
+\subsection{2D unconstrained: Branin (SMT)}
+$f(\x)=(x_2-\tfrac{5.1}{4\pi^2}x_1^2+\tfrac5\pi x_1-6)^2+10(1-\tfrac1{8\pi})\cos x_1+10$ on $[-5,10]\times[0,15]$. It has three global minima with $f^\star=0.397887$. DOE: 8 points, 20 iterations.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{f5.png}
+  \caption{Branin: samples of six variants. Stars: the three global minima.}
+  \label{fig:branin}
+\end{figure}
+
+\Cref{fig:branin} is the clearest illustration of $w$. With $w=0.9$, many evaluations cluster in the top-right corner around an early incumbent; the run still ends with the best value of this single run ($0.3990$), but it visits only two of the three basins. With $w=0.1$, every basin is visited. The expanded Branin law has ten terms. The fallback SR, limited to $0.4\,n$ terms, only approaches it at the end of the budget ($n=24$), so on this budget SR brings little (best values $0.409$ and $0.421$, against $0.399$--$0.438$ without SR). The trust gate keeps it from doing harm. This is an honest negative result for a weak SR. Re-run with PySR and \texttt{cos}/\texttt{square} operators to see whether a full-strength SR changes it.
+
+\subsection{1D constrained: Forrester with $c(x)=\sin(10x)+0.2\le0$ (EGOBOX)}
+The feasible set is $[0.3342,\,0.6082]$. Both unconstrained minima are infeasible, and the optimum lies on the boundary: $x^\star=0.6082$, $f^\star=-0.4241$.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{f7.png}
+  \caption{Constrained Forrester. Green: feasible interval; star: constrained optimum.}
+  \label{fig:forrc}
+\end{figure}
+
+SR recovers the constraint \emph{exactly}, $\gsr=\sin(10x)+0.2$, after 7 samples. With both SR models trusted unconditionally, the run from this DOE \emph{stalls} at $x\approx0.334$, $f=0$. The exact constraint confines the search to the feasible interval, and inside it the early objective law ($-13.3x^2\cos3x+0.79$) predicts high values with high confidence. With the trust gate, the objective SR is rejected after a few bad forecasts, the constraint SR stays trusted, and the boundary optimum is found ($|f-f^\star|<10^{-3}$, \cref{fig:forrc}). Note that \texttt{Egor} accepts points with constraint violations up to $10^{-4}$, which explains its slightly ``negative'' gaps.
+
+\subsection{2D constrained: the Gramacy et al.\ toy problem (EGOBOX)}
+\begin{equation}
+\min_{\x\in[0,1]^2}x_1+x_2\quad\text{s.t.}\quad c_1=\tfrac32-x_1-2x_2-\tfrac12\sin\big(2\pi(x_1^2-2x_2)\big)\le0,\quad c_2=x_1^2+x_2^2-\tfrac32\le0,
+\end{equation}
+from~\cite{gramacy2016alm}. The best known solution is $\x^\star\approx(0.1954,0.4044)$, $f^\star\approx0.5998$. DOE: 8 points, 25 iterations.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{f8.png}
+  \caption{Gramacy problem. Green: feasible set; violet: $c_1=0$; orange: $c_2=0$.}
+  \label{fig:gramacy}
+\end{figure}
+
+SR finds $x_1+x_2$ and $x_1^2+x_2^2-1.5$ exactly. For $c_1$ it returns a linear-plus-trigonometric approximation, which the residual GP corrects. All variants converge to the optimum within about $10^{-3}$ (\cref{fig:gramacy,fig:gramconv}). The built-in \texttt{Egor} EI reaches the optimum fastest in the median. Note how the PoF-weighted criteria spend samples in the infeasible lower-left region, where they learn the boundary $c_1=0$.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.75\linewidth]{f9.png}
+  \caption{Gramacy problem: median best-feasible gap over 3 random DOEs.}
+  \label{fig:gramconv}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{llcc}
+\toprule
+Problem & Variant & best $f$ & gap to $f^\star$\\
+\midrule
+Forrester 1D & EI ($w=0.5$) / $w=0.1$ / $w=0.9$ / SR+EI & $-6.0207$ & $<10^{-6}$\\
+Branin 2D & EI ($w=0.5$) & $0.4037$ & $5.9\times10^{-3}$\\
+ & explore ($w=0.1$) & $0.4000$ & $2.1\times10^{-3}$\\
+ & exploit ($w=0.9$) & $0.3990$ & $1.1\times10^{-3}$\\
+ & SR + EI ($w=0.5$) & $0.4090$ & $1.1\times10^{-2}$\\
+Forrester-C 1D & \texttt{Egor} WB2S & $-0.4241$ & $2\times10^{-9}$\\
+ & SR+Gpx, $w$: $0.1\to0.9$ & $-0.4242$ & $\approx 0$ (tol.)\\
+ & SR+Gpx, $w=0.5$, \emph{no gate} & $0.0000$ & $0.42$ (stalled)\\
+Gramacy 2D & \texttt{Egor} EI & $0.5998$ & $\approx 0$ (tol.)\\
+ & SR+Gpx ($w=0.5$) & $0.6000$ & $2.4\times10^{-4}$\\
+\bottomrule
+\end{tabular}
+\caption{Single runs from the fixed DOEs of the notebook (fallback SR back-end). They are illustrations, not statistics.}
+\end{table}
+
+%=====================================================================
+\section{Take-aways and exercises}
+%=====================================================================
+
+\begin{tcolorbox}
+\begin{itemize}
+  \item $w$ is a single bounded knob. $w<0.5$ spreads samples, which helps on multimodal problems and for locating constraint boundaries. $w>0.5$ refines the incumbent. Schedules hedge against a bad fixed choice.
+  \item $\xi$ is scale-dependent: set it relative to the observed range of $y$.
+  \item SR-trend kriging pays off when the response follows a compact law \emph{and} enough data exist to identify it. Otherwise the GP correction and the trust gate keep it harmless.
+  \item SR over-confidence is an \emph{exploitation} bias that comes on top of $w$. Cap complexity, keep $\hat\sigma$ honest, and make SR earn trust.
+  \item Closed-form constraint laws are a valuable by-product.
+\end{itemize}
+\end{tcolorbox}
+
+\paragraph{Exercises.}
+\begin{enumerate}
+  \item Show that $\EI_{w,0}$ with $w=1/(1+\lambda)$ ranks points like $\text{exploit}+\lambda\cdot\text{explore}$, and relate $\lambda$ to the LCB parameter $\kappa$ near $z=0$.
+  \item Implement the generalized EI $\mathbb E[I^g]$ for $g=2$ (closed form in~\cite{schonlau1998global}) and compare it with $w$ on Branin.
+  \item Set \texttt{sigma\_mode="residual"} and \texttt{gate=False} on the constrained Forrester problem: reproduce the stall and explain it with \eqref{eq:wei}.
+  \item Replace the GP on residuals by a GP whose \emph{mean function} is $\gsr$ with a fitted scale factor $\beta$ (universal kriging with $\mathbf h(\x)=[1,\gsr(\x)]$), and compare.
+  \item With PySR, restrict the operator set for $c_1$ of the Gramacy problem to \texttt{+,-,*,sin,square} and increase \texttt{niterations}: is the exact law recovered, and from how many samples?
+\end{enumerate}
+
+\begin{thebibliography}{99}\small
+\bibitem{bartoli2019} N.~Bartoli, T.~Lefebvre, S.~Dubreuil, R.~Olivanti, R.~Priem, N.~Bons, J.~R.~R.~A.~Martins, J.~Morlier. Adaptive modeling strategy for constrained global optimization with application to aerodynamic wing design. \emph{Aerospace Science and Technology}, 90:85--102, 2019.
+\bibitem{bouhlel2019smt} M.~A.~Bouhlel, J.~T.~Hwang, N.~Bartoli, R.~Lafage, J.~Morlier, J.~R.~R.~A.~Martins. A Python surrogate modeling framework with derivatives. \emph{Advances in Engineering Software}, 135:102662, 2019.
+\bibitem{brunton2016sindy} S.~L.~Brunton, J.~L.~Proctor, J.~N.~Kutz. Discovering governing equations from data by sparse identification of nonlinear dynamical systems. \emph{PNAS}, 113(15):3932--3937, 2016.
+\bibitem{cranmer2023pysr} M.~Cranmer. Interpretable machine learning for science with PySR and SymbolicRegression.jl. arXiv:2305.01582, 2023.
+\bibitem{gramacy2016alm} R.~B.~Gramacy, G.~A.~Gray, S.~Le~Digabel, H.~K.~H.~Lee, P.~Ranjan, G.~Wells, S.~M.~Wild. Modeling an augmented Lagrangian for blackbox constrained optimization. \emph{Technometrics}, 58(1):1--11, 2016.
+\bibitem{jones1998ego} D.~R.~Jones, M.~Schonlau, W.~J.~Welch. Efficient global optimization of expensive black-box functions. \emph{Journal of Global Optimization}, 13:455--492, 1998.
+\bibitem{jones2001taxonomy} D.~R.~Jones. A taxonomy of global optimization methods based on response surfaces. \emph{Journal of Global Optimization}, 21:345--383, 2001.
+\bibitem{lafage2022egobox} R.~Lafage. egobox, a Rust toolbox for efficient global optimization. \emph{Journal of Open Source Software}, 7(78):4737, 2022.
+\bibitem{lizotte2008} D.~J.~Lizotte. \emph{Practical Bayesian optimization}. PhD thesis, University of Alberta, 2008.
+\bibitem{saves2024smt} P.~Saves, R.~Lafage, N.~Bartoli, Y.~Diouane, J.~Bussemaker, T.~Lefebvre, J.~T.~Hwang, J.~Morlier, J.~R.~R.~A.~Martins. SMT 2.0: A surrogate modeling toolbox with a focus on hierarchical and mixed variables Gaussian processes. \emph{Advances in Engineering Software}, 188:103571, 2024.
+\bibitem{sasena2002} M.~J.~Sasena. \emph{Flexibility and efficiency enhancements for constrained global design optimization with kriging approximations}. PhD thesis, University of Michigan, 2002.
+\bibitem{schonlau1998global} M.~Schonlau, W.~J.~Welch, D.~R.~Jones. Global versus local search in constrained optimization of computer models. In \emph{New Developments and Applications in Experimental Design}, IMS Lecture Notes 34:11--25, 1998.
+\bibitem{sobester2005wei} A.~Sóbester, S.~J.~Leary, A.~J.~Keane. On the design of optimization strategies based on global response surface approximation models. \emph{Journal of Global Optimization}, 33:31--59, 2005.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,254 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tcolorbox}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{cleveref}
+
+\graphicspath{{figs/}}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\EI}{\mathrm{EI}}
+\newcommand{\BIC}{\mathrm{BIC}}
+\newcommand{\kexp}{k_{\mathrm{EXP}}}
+
+\definecolor{codebg}{RGB}{247,247,245}
+\lstset{language=Python, basicstyle=\ttfamily\footnotesize, backgroundcolor=\color{codebg},
+  keywordstyle=\color{blue!60!black}\bfseries, commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{red!50!black}, frame=single, rulecolor=\color{black!15},
+  breaklines=true, showstringspaces=false, columns=fullflexible}
+\tcbset{colback=blue!3,colframe=blue!40!black,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt}
+
+\title{Symbolic Regression $\rightleftarrows$ Bayesian Optimization, version 2\\[2pt]
+\large Swapping the roles: BO as the search engine of SR,\\ and SR as the designer of GP kernels}
+\author{Companion note to \texttt{sr\_bo\_v2\_kernels.ipynb}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Version~1 used symbolic regression (SR) \emph{inside} Bayesian optimization (BO), as the trend of a kriging surrogate. This note swaps the roles, on a single problem: extrapolating the growing damped sine $y=e^{0.4t}\sin 2\pi t$. \textbf{(A)} BO replaces the evolutionary algorithm that drives SR. A grammar template turns expression structures into categorical variables, and the constants are fitted inside the objective. BO is then run with egobox and compared with random search and a genetic algorithm at equal budget. \textbf{(B)} SR designs the Gaussian-process (GP) kernel, either by evolutionary search in a kernel grammar scored by BIC, or by \emph{compiling} an SR expression into a kernel. The best hand-picked stationary kernels reach an extrapolation MSE of about $24$. A single non-stationary base kernel, discovered automatically, brings it to about $0.03$.
+\end{abstract}
+
+\tableofcontents
+
+%=====================================================================
+\section{The problem}
+%=====================================================================
+
+The data are those of the original notebook \texttt{GPdampedsine.ipynb}: $y_i=e^{0.4t_i}\sin(2\pi t_i)+\varepsilon_i$, $\varepsilon_i\sim\mathcal N(0,0.1^2)$, 40 equispaced $t_i\in[0,5]$ (seed 42), and an extrapolation test on 20 points in $[5,8]$ (\cref{fig:data}).
+
+\begin{figure}[h]
+\centering\includegraphics[width=0.8\linewidth]{f1.png}
+\caption{Training data and the extrapolation region.}\label{fig:data}
+\end{figure}
+
+A GP extrapolates according to its kernel. Every kernel tried in the original notebook is stationary or linear: \texttt{ExpSineSquared}, \texttt{RBF}, \texttt{Matern}, \texttt{RationalQuadratic}, \texttt{DotProduct}, and their sums and products. None of them can represent an amplitude that grows like $e^{0.4t}$. The best ones, $\texttt{ESS}\times\texttt{DotProduct}$ (linear growth) and $C\times\texttt{ESS}\times\texttt{RBF}$, give test MSEs of $24.45$ and $24.93$. The missing structure is a \emph{formula}, so it is natural to look for it with SR. The two parts below do so in opposite directions.
+
+%=====================================================================
+\section{Part A --- BO as the search engine of SR}
+%=====================================================================
+
+\subsection{Why it is hard}
+Genetic programming (the engine of PySR~\cite{cranmer2023pysr}) works directly on expression trees. BO needs a GP surrogate on the search space, and the space of expressions is
+(i) \emph{discrete} and combinatorial,
+(ii) of \emph{variable size} and \emph{conditional} (a node's children exist only for some operators),
+(iii) \emph{continuous inside}: each structure has constants that must be fitted, and the fit is multimodal ($\sin(\omega t)$ in $\omega$!), so even a single evaluation of the objective is noisy and costly,
+(iv) highly \emph{redundant}: $AB=BA$, $\sin(z)/e^{z'}=\sin(z)e^{-z'}$, etc.
+
+The literature gets around (i)--(ii) with continuous latent spaces of grammar variational autoencoders, in which BO is run~\cite{kusner2017gvae}, or with kernels defined directly on strings and trees~\cite{moss2020boss}. Bayesian (MCMC) SR is a related, sampling-based alternative~\cite{jin2019bsr}. For a pedagogical example we use the simplest route: a \emph{fixed template}.
+
+\subsection{Template, bilevel objective, parsimony}
+\begin{definition}[Template]
+For $\x\in\mathbb R^d$,
+\begin{equation}\label{eq:template}
+y=c_0+c_1\Big[\,U_2^A\big(U_1^A(\mathbf a^\top\x+a_0)\big)\ \odot\ U_2^B\big(U_1^B(\mathbf b^\top\x+b_0)\big)\Big],
+\end{equation}
+with $U_1\in\{\mathtt{one},\mathtt{id},\sin,\exp,\square\}$, $U_2\in\{\mathtt{id},\sin,\exp,\square\}$ and $\odot\in\{+,\times,\div\}$.
+A structure is a vector of 5 categorical variables $s=(U_1^A,U_2^A,U_1^B,U_2^B,\odot)$, which gives $(5\cdot4)^2\cdot3=1200$ structures. $\cos$ is omitted because it is $\sin$ with a phase.
+\end{definition}
+
+For a structure $s$, the constants are fitted by \emph{variable projection}. The outer constants $(c_0,c_1)$ enter linearly and are eliminated in closed form, $c^\star(\bm\theta)=\arg\min_c\|\mathbf y-\Phi(\bm\theta)c\|$ with $\Phi=[\mathbf 1,\ g_s(\cdot;\bm\theta)]$. Only $\bm\theta=(\mathbf a,a_0,\mathbf b,b_0)$ goes to a multistart Levenberg--Marquardt-type solver (8 starts, slopes log-uniform in $[0.1,10]$). The BO objective is
+\begin{equation}\label{eq:J}
+J(s)=\log_{10}\mathrm{RMSE}\big(s,\hat{\bm\theta}(s)\big)+\lambda\,\mathrm{nodes}(s),\qquad\lambda=0.03,
+\end{equation}
+which is a bilevel problem: BO in the outer loop chooses the structure, least squares in the inner loop fits the constants. The parsimony term plays the role of PySR's complexity penalty.
+
+\subsection{Searchers at equal budget}
+\begin{itemize}
+\item \textbf{BO}: \texttt{egobox.Egor} with five \texttt{XSpec(XType.ENUM)} variables~\cite{lafage2022egobox}, a GP with categorical handling, and EI infill. The initial design has 10 points.
+\item \textbf{GA}: population 10, binary tournament, uniform crossover, mutation probability 0.2 per gene, steady-state replacement. This is a miniature of what an SR code does.
+\item \textbf{Random search.}
+\end{itemize}
+Because the space is small, all 1200 structures were also evaluated once (about 100\,s), so the true optimum $J^\star$ is known. The 12 structures within $0.01$ of $J^\star$ are all equivalent forms of $e^{\lambda t}\sin(\omega t+\varphi)$ (\cref{fig:land}). The best one is
+\[
+\hat y=-0.0266-0.9781\,e^{0.4072\,t}\sin(6.285\,t-3.148),
+\]
+that is, $0.978\,e^{0.407t}\sin(2\pi t)$ up to the phase $\pi$. This is the true law.
+
+\begin{figure}[h]
+\centering\includegraphics[width=0.75\linewidth]{f2.png}
+\caption{Distribution of $J(s)$ over the 1200 structures. The optimal ones are a thin tail.}\label{fig:land}
+\end{figure}
+
+\begin{figure}[h]
+\centering\includegraphics[width=0.8\linewidth]{f3.png}
+\caption{Best $J$ found against the number of evaluated structures (20 seeds, median and inter-quartile range).}\label{fig:searchA}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccccc}
+\toprule
+budget (evaluated structures) & 10 & 20 & 30 & 40 & 60\\
+\midrule
+BO (egobox, ENUM) & 10\% & 20\% & 50\% & 65\% & 85\%\\
+GA & 0\% & 0\% & 0\% & 40\% & 65\%\\
+random search & 0\% & 0\% & 5\% & 15\% & 45\%\\
+\bottomrule
+\end{tabular}
+\caption{Share of 20 runs that found an optimal (equivalent) structure. With 12 optimal structures out of 1200, random search hits one in $n$ draws with probability $1-0.99^n$, i.e.\ about 45\% for $n=60$, which matches.}\label{tab:hit}
+\end{table}
+
+\paragraph{Reading.} On this small space, BO reaches an optimal structure clearly faster than the GA and random search (\cref{tab:hit}, \cref{fig:searchA}). The categorical GP learns ``main effects'' such as ``$\odot=\times$ is good'' and ``one branch should contain $\exp$''. The advantage is real but obtained on a 1200-point space. It should not be extrapolated to free-form SR, where the template restriction would be unacceptable and the categorical GP would face thousands of conditional variables.
+
+\paragraph{What the formula lacks.} Used directly, the expression extrapolates very well (test MSE $0.099$), but it is a point estimate with no uncertainty. Part~B turns it into a kernel.
+
+%=====================================================================
+\section{Part B --- SR as the designer of GP kernels}
+%=====================================================================
+
+\subsection{Kernels are expressions}
+Sums and products of kernels are kernels. A kernel is therefore an expression tree whose leaves are base kernels and whose nodes are $+$ and $\times$. Searching for the kernel is SR in \emph{kernel space}, with the GP marginal likelihood as the fit term. This is the compositional kernel search of Duvenaud et al.~\cite{duvenaud2013cks} (greedy) and the Automatic Statistician~\cite{lloyd2014abcd}. Malkomes et al.~\cite{malkomes2016boms} even search kernel space by BO, the mirror image of Part~A.
+
+\subsection{The missing leaf: an exponential envelope}
+\begin{proposition}
+For any $a:\mathbb R\to\mathbb R$, $k_a(t,t')=a(t)a(t')$ is a positive semi-definite kernel. If $g\sim\mathcal{GP}(0,k)$, then $a(t)g(t)\sim\mathcal{GP}(0,k_a\cdot k)$.
+\end{proposition}
+\begin{proof}
+$\sum_{ij}\alpha_i\alpha_j a(t_i)a(t_j)=(\sum_i\alpha_i a(t_i))^2\ge0$. Moreover, $\mathrm{Cov}(a(t)g(t),a(t')g(t'))=a(t)a(t')k(t,t')$.
+\end{proof}
+With $a(t)=e^{\lambda t}$ we obtain the non-stationary base kernel
+\begin{equation}
+\kexp(t,t')=e^{\lambda(t+t')},\qquad \frac{\partial \kexp}{\partial\log\lambda}=\lambda\,(t+t')\,\kexp,
+\end{equation}
+which is implemented as a scikit-learn \texttt{Kernel} subclass with an analytic gradient. scikit-learn optimizes $\log$ hyperparameters, so the sign is fixed per leaf: \texttt{EXPG} (growth) and \texttt{EXPD} (decay). The kernel $\kexp\times k_{\mathrm{PER}}$ is exactly the prior of ``periodic function times exponential envelope''.
+
+\begin{lstlisting}
+class ExpEnvelope(Kernel):
+    def __init__(self, rate=0.5, rate_bounds=(1e-3, 3.0), sign=1.0): ...
+    def __call__(self, X, Y=None, eval_gradient=False):
+        S = X[:, :1] + (X if Y is None else Y)[:, :1].T
+        K = np.exp(self.sign * self.rate * S)
+        if eval_gradient:
+            return K, (K * self.sign * self.rate * S)[:, :, None]
+        return K
+\end{lstlisting}
+
+\subsection{B1: evolutionary SR over kernel expressions}
+\begin{itemize}
+\item \textbf{Leaves}: \texttt{SE}, \texttt{PER}, \texttt{LIN}, \texttt{RQ}, \texttt{M32}, \texttt{EXPG}, \texttt{EXPD}. \textbf{Operators}: $+$, $\times$. At most 4 leaves. Every additive component gets its own amplitude.
+\item \textbf{Fitness}: $\BIC=-2\log p(\mathbf y\mid\hat{\bm\theta})+p\log n$, with $\hat{\bm\theta}$ from type-II maximum likelihood (3 restarts). Only the training data are used.
+\item \textbf{Operators}: tournament of 3, subtree crossover, mutations (leaf swap, operator swap, grow, new subtree), elitism 2, population 16, 8 generations (88 distinct kernels fitted, about 17\,s).
+\end{itemize}
+
+The search finds $\texttt{PER}\times\texttt{SE}\times\texttt{EXPG}$ ($\BIC=-49.1$), with a fitted rate of $0.398$ and a period of $1.00$. The SE length-scale ends at its upper bound ($50$), so the SE factor is effectively unused: BIC charges only one parameter for it, which the search did not manage to remove. All eight best kernels contain \texttt{EXPG} and \texttt{PER}. \Cref{fig:bic} is the key picture: BIC, computed on $[0,5]$ only, separates the kernels that extrapolate (test MSE $<1$) from the stationary ones (MSE $10$--$100$). It is model selection that \emph{generalizes}, because the right structure has been found.
+
+\begin{figure}[h]
+\centering\includegraphics[width=0.78\linewidth]{f4.png}
+\caption{Each kernel evaluated by the evolutionary search: BIC on training data against extrapolation test MSE. Black squares: the two best hand-picked kernels of the original notebook.}\label{fig:bic}
+\end{figure}
+
+\subsection{B2: compiling an SR expression into a kernel}
+The second route uses SR on the \emph{data} and translates the formula, using the rules of \cref{tab:compile}. Sums map to sums, products to products, and the SR constants become \emph{initial} hyperparameters.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lll}
+\toprule
+expression factor & kernel factor & initial hyperparameter\\
+\midrule
+$\sin(\omega t+\varphi)$, $\cos(\omega t+\varphi)$ & \texttt{PER} & period $2\pi/|\omega|$\\
+$e^{\lambda t}$ & \texttt{EXPG} / \texttt{EXPD} & rate $|\lambda|$\\
+$t$, $t^p$ & \texttt{LIN}, \texttt{LIN}$^p$ & --\\
+additive constant & \texttt{BIAS} (constant kernel) & --\\
+numeric factor & absorbed in the amplitude & --\\
+anything else & \texttt{SE} & --\\
+\bottomrule
+\end{tabular}
+\caption{Expression-to-kernel compilation rules (1D).}\label{tab:compile}
+\end{table}
+
+Applied to the Part-A expression, it gives the tree $(\texttt{EXPG}\times\texttt{PER})+\texttt{BIAS}$, initialized with rate $0.407$ and period $0.9997$. After maximum likelihood (no restarts needed) the fitted kernel is $0.079^2+2.92^2\,\kexp(\lambda{=}0.402)\,k_{\mathrm{PER}}(p{=}1.00,\ell{=}15)$, with $\BIC=-52.0$, the best of all kernels seen, and test MSE $0.026$. The GP even beats the raw formula ($0.099$), because it re-estimates the constants by maximum likelihood and adds a calibrated uncertainty band (\cref{fig:extrap}). When PySR is available, the notebook compiles the PySR expression in the same way.
+
+\begin{figure}[h]
+\centering\includegraphics[width=0.92\linewidth]{f5.png}
+\caption{Extrapolation over $[5,8]$ (right of the green line) with 95\% bands. Top: best hand-picked kernel of the original notebook. Middle: evolutionary kernel SR. Bottom: kernel compiled from the BO-SR expression.}\label{fig:extrap}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lrr}
+\toprule
+model & BIC (train) & test MSE on $[5,8]$\\
+\midrule
+$\texttt{ESS}\times\texttt{DotProduct}$ (original notebook) & $-1.2$ & $24.45$\\
+$C\times\texttt{ESS}\times\texttt{RBF}$ (original notebook) & $-1.5$ & $24.93$\\
+B1: evolutionary kernel SR, $\texttt{PER}\times\texttt{SE}\times\texttt{EXPG}$ & $-49.1$ & $0.646$\\
+B2: compiled from BO-SR, $\texttt{EXPG}\times\texttt{PER}+\texttt{BIAS}$ & $-52.0$ & $0.026$\\
+BO-SR expression alone (no GP, no uncertainty) & -- & $0.099$\\
+\bottomrule
+\end{tabular}
+\caption{Summary on the damped-sine data (single runs, seeds as in the notebook).}\label{tab:summary}
+\end{table}
+
+%=====================================================================
+\section{Discussion}
+%=====================================================================
+
+\begin{tcolorbox}
+\begin{itemize}
+\item \textbf{SR $\to$ kernel is the easy and rewarding direction.} The kernel grammar \emph{is} an SR problem with a principled fitness, the marginal likelihood. Adding one non-stationary leaf is enough to fix the extrapolation.
+\item \textbf{Compilation} turns a formula into a prior. The structure comes from SR, the hyperparameter initialization comes from the SR constants, and uncertainty and robustness to an imperfect formula come from the GP.
+\item \textbf{BO $\to$ SR is the hard direction.} With a fixed template and constants fitted inside, it beats random search and a toy GA at equal budget on a small space. Scaling it needs a better representation of expressions for the GP (latent grammar spaces, tree or string kernels), and remains an open research topic.
+\item \textbf{The two compose}: BO-SR $\to$ expression $\to$ compiled kernel $\to$ GP gives a model that is interpretable and uncertainty-aware, and found without evolutionary computation.
+\end{itemize}
+\end{tcolorbox}
+
+\paragraph{Exercises.}
+\begin{enumerate}
+\item Add $\cos$ back to the template (2700 structures) and re-run \cref{tab:hit}. Does redundancy help or hurt each searcher?
+\item Replace the $\log$ RMSE in \eqref{eq:J} by a leave-one-out or hold-out error, and compare which structures win.
+\item Use \texttt{Egor}'s \texttt{WB2S} infill, or the tunable EI of version~1 through an ask--tell loop, and study exploration in the categorical space.
+\item Implement greedy compositional kernel search~\cite{duvenaud2013cks} and compare its cost (kernels fitted) with the evolutionary search.
+\item Generalize \texttt{ExpEnvelope} to $a(\x)=\exp(\bm\lambda^\top\x)$ with active dimensions, and the compiler to 2D expressions such as $e^{-0.5x_1}\sin(3x_2)$.
+\item Make the compiled kernel robust to a wrong SR law: compile to $k_{\text{SR}}+k_{\text{SE}}$ and check that maximum likelihood switches the SE term off when the law is right.
+\end{enumerate}
+
+\begin{thebibliography}{99}\small
+\bibitem{cranmer2023pysr} M.~Cranmer. Interpretable machine learning for science with PySR and SymbolicRegression.jl. arXiv:2305.01582, 2023.
+\bibitem{duvenaud2013cks} D.~Duvenaud, J.~R.~Lloyd, R.~Grosse, J.~B.~Tenenbaum, Z.~Ghahramani. Structure discovery in nonparametric regression through compositional kernel search. \emph{ICML}, 2013.
+\bibitem{jin2019bsr} Y.~Jin, W.~Fu, J.~Kang, J.~Guo, J.~Guo. Bayesian symbolic regression. arXiv:1910.08892, 2019.
+\bibitem{kusner2017gvae} M.~J.~Kusner, B.~Paige, J.~M.~Hernández-Lobato. Grammar variational autoencoder. \emph{ICML}, 2017.
+\bibitem{lafage2022egobox} R.~Lafage. egobox, a Rust toolbox for efficient global optimization. \emph{Journal of Open Source Software}, 7(78):4737, 2022.
+\bibitem{lloyd2014abcd} J.~R.~Lloyd, D.~Duvenaud, R.~Grosse, J.~B.~Tenenbaum, Z.~Ghahramani. Automatic construction and natural-language description of nonparametric regression models. \emph{AAAI}, 2014.
+\bibitem{malkomes2016boms} G.~Malkomes, C.~Schaff, R.~Garnett. Bayesian optimization for automated model selection. \emph{NeurIPS}, 2016.
+\bibitem{moss2020boss} H.~B.~Moss, D.~Leslie, D.~Beck, J.~González, P.~Rayson. BOSS: Bayesian optimization over string spaces. \emph{NeurIPS}, 2020.
+\bibitem{rasmussen2006gpml} C.~E.~Rasmussen, C.~K.~I.~Williams. \emph{Gaussian Processes for Machine Learning}. MIT Press, 2006.
+\end{thebibliography}
+
+\end{document}
