@@ -1,5 +1,12 @@
-"""SR_BO: Symbolic Regression x Bayesian Optimization & Bilevel Kernel Cooking."""
+"""SR_BO: Symbolic Regression x Bayesian Optimization & Bilevel GP Kernel Cooking."""
 
+from .baselines import fit_hand_cooked_gp, fit_plain_gp, fit_spectral_mixture_gp
+from .bo import (
+    BORunResult,
+    damped_cosine_objective,
+    modulated_flutter_objective,
+    run_progressive_sr_bo,
+)
 from .datasets import (
     TimeSeriesCase,
     list_datasets,
@@ -12,7 +19,22 @@ from .datasets import (
     load_sinc,
     load_tsdl_csv,
 )
+from .kernel_sr import (
+    FittedKernelModel,
+    MapElitesResult,
+    cks_greedy_kernel_cooking,
+    compute_pareto_front,
+    decompose_additive_components,
+    fit_weighted_tree_gp,
+    make_changepoint_tree,
+    make_leaf,
+    map_elites_kernel_cooking,
+    random_search_kernel_cooking,
+    simplify_tree,
+)
 from .kernels import (
+    ChangepointKernel,
+    DimKernel,
     ExpEnvelope,
     RatQuad,
     SpectralMixture,
@@ -20,25 +42,52 @@ from .kernels import (
     period_theta,
     spectral_period_hints,
 )
-from .metrics import exact_cvloo_sklearn, exact_cvloo_smt, regression_metrics
+from .metrics import (
+    exact_cvloo_sklearn,
+    exact_cvloo_smt,
+    exact_log_ml_smt,
+    regression_metrics,
+)
 
 __all__ = [
-    "TimeSeriesCase",
-    "list_datasets",
-    "load_dataset",
-    "load_mauna_loa",
-    "load_airline_traffic",
-    "load_damped_flutter",
-    "load_hale_gust",
-    "load_sinc",
-    "load_tsdl_csv",
+    "BORunResult",
+    "ChangepointKernel",
+    "DimKernel",
+    "ExpEnvelope",
+    "FittedKernelModel",
+    "MapElitesResult",
     "RatQuad",
     "SpectralMixture",
+    "TimeSeriesCase",
     "WeightedSum",
-    "ExpEnvelope",
-    "period_theta",
-    "spectral_period_hints",
-    "regression_metrics",
-    "exact_cvloo_smt",
+    "cks_greedy_kernel_cooking",
+    "compute_pareto_front",
+    "damped_cosine_objective",
+    "decompose_additive_components",
     "exact_cvloo_sklearn",
+    "exact_cvloo_smt",
+    "exact_log_ml_smt",
+    "fit_hand_cooked_gp",
+    "fit_plain_gp",
+    "fit_spectral_mixture_gp",
+    "fit_weighted_tree_gp",
+    "list_datasets",
+    "load_airline_traffic",
+    "load_damped_flutter",
+    "load_dataset",
+    "load_hale_gust",
+    "load_hale_ringdown",
+    "load_mauna_loa",
+    "load_sinc",
+    "load_tsdl_csv",
+    "make_changepoint_tree",
+    "make_leaf",
+    "map_elites_kernel_cooking",
+    "modulated_flutter_objective",
+    "period_theta",
+    "random_search_kernel_cooking",
+    "regression_metrics",
+    "run_progressive_sr_bo",
+    "simplify_tree",
+    "spectral_period_hints",
 ]

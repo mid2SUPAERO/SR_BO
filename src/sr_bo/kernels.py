@@ -1,4 +1,4 @@
-"""Custom SMT composite/spectral/weighted kernels and non-stationary sklearn kernels."""
+"""Custom SMT composite/spectral/weighted kernels and non-stationary/changepoint sklearn kernels."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def spectral_period_hints(t: np.ndarray, y: np.ndarray, k: int = 3) -> list[floa
 
 
 # ---------------------------------------------------------------------------
-# SMT 2.x Stationary Composite, Spectral & Weighted Kernels
+# SMT 2.x Stationary Composite, Spectral & Identifiable Weighted Kernels
 # ---------------------------------------------------------------------------
 
 
@@ -74,62 +74,86 @@ class RatQuad(SmtKernel):
 
 
 class SpectralMixture(SmtKernel):
-    """1D/dD Spectral Mixture correlation kernel (Wilson & Adams, ICML 2013) for SMT KRG.
+    """Spectral Mixture correlation kernel (Wilson & Adams, ICML 2013) for SMT KRG.
 
-    k_SM(d) = (sum_{q=1}^Q w_q * exp(-2*pi^2 * ||d||^2 * v_q) * cos(2*pi * (d . 1) * mu_q))
-              / (sum_{q=1}^Q w_q),
-    normalized so k_SM(0) = 1. Positive-definite by Bochner's theorem.
-    Parameter layout in theta (length 3*Q): [w_1..w_Q, v_1..v_Q, mu_1..mu_Q].
+    For d-dimensional lags `d` of shape (N, D):
+        k_SM(d) = [sum_{q=1}^Q w_q * prod_{p=1}^D exp(-2*pi^2 * d_p^2 * v_{q,p}) * cos(2*pi * d_p * mu_{q,p})]
+                  / [sum_{q=1}^Q w_q],
+    normalized so k_SM(0) = 1. Positive-definite in all dimensions by Bochner's theorem.
+    In 1D (D=1), theta has length 3*Q: [w_1..w_Q, v_1..v_Q, mu_1..mu_Q].
+    For D > 1, theta has length Q*(1 + 2*D): [w (Q), v (Q*D), mu (Q*D)].
     """
 
-    def __init__(self, theta=(1.0, 0.05, 0.5), n_components: int | None = None):
+    def __init__(
+        self,
+        theta=(1.0, 0.05, 0.5),
+        n_components: int | None = None,
+        n_dims: int = 1,
+    ):
         arr = np.asarray(theta, dtype=float).ravel()
-        if arr.size % 3 != 0:
-            raise ValueError(f"SpectralMixture theta length must be 3*Q, got {arr.size}")
-        self.n_components = n_components or (arr.size // 3)
+        per_comp = 1 + 2 * int(n_dims)
+        if arr.size % per_comp != 0:
+            raise ValueError(
+                f"SpectralMixture theta length must be Q*(1+2*D)={per_comp}*Q, got {arr.size}"
+            )
+        self.n_dims = int(n_dims)
+        self.n_components = n_components or (arr.size // per_comp)
         super().__init__(arr)
 
     @classmethod
     def from_periodogram(cls, X: np.ndarray, y: np.ndarray, n_components: int = 2) -> "SpectralMixture":
-        """Initialize spectral mixture frequencies from the detrended FFT periodogram."""
-        std_x = max(float(np.std(X)), 1e-6)
-        omegas = spectral_period_hints(X, y, k=n_components)
-        # Convert angular frequency omega (physical units) to standardized linear frequency mu
-        # cos(2*pi * mu * d_std) = cos(omega * d_phys) => mu = omega * std_x / (2*pi)
-        mus = [max(w * std_x / (2.0 * np.pi), 1e-3) for w in omegas]
-        while len(mus) < n_components:
-            mus.append(0.05 * (len(mus) + 1))
+        """Initialize spectral mixture frequencies from the detrended FFT periodogram (1D)."""
+        X_arr = np.asarray(X, dtype=float)
+        n_dims = 1 if X_arr.ndim == 1 else X_arr.shape[1]
+        std_x = max(float(np.std(X_arr[:, 0] if n_dims > 1 else X_arr)), 1e-6)
+        omegas = spectral_period_hints(X_arr[:, 0] if n_dims > 1 else X_arr, y, k=n_components)
+        mus_1d = [max(w * std_x / (2.0 * np.pi), 1e-3) for w in omegas]
+        while len(mus_1d) < n_components:
+            mus_1d.append(0.05 * (len(mus_1d) + 1))
         ws = [1.0 / n_components] * n_components
-        vs = [0.02] * n_components
-        return cls(theta=ws + vs + mus[:n_components], n_components=n_components)
+        vs = [0.02] * (n_components * n_dims)
+        mus = []
+        for m in mus_1d[:n_components]:
+            mus.extend([m] * n_dims)
+        return cls(theta=ws + vs + mus, n_components=n_components, n_dims=n_dims)
 
     def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
         q = self.n_components
+        d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+        D = d_arr.shape[1]
         th = np.maximum(self.theta, 1e-8)
         w = th[:q]
-        v = th[q : 2 * q]
-        mu = th[2 * q : 3 * q]
+        if D == 1 or self.n_dims == 1:
+            v = th[q : 2 * q]
+            mu = th[2 * q : 3 * q]
+            d_sq = d_arr[:, :1] ** 2  # (N, 1)
+            d_lin = d_arr[:, :1]      # (N, 1)
+            gauss = np.exp(-2.0 * (np.pi**2) * d_sq * v[None, :])
+            osc = np.cos(2.0 * np.pi * d_lin * mu[None, :])
+            comp = gauss * osc
+        else:
+            v = th[q : q + q * D].reshape(q, D)
+            mu = th[q + q * D : q + 2 * q * D].reshape(q, D)
+            # (N, 1, D) vs (1, Q, D) -> product across D
+            d3 = d_arr[:, None, :]
+            gauss = np.exp(-2.0 * (np.pi**2) * (d3**2) * v[None, :, :])
+            osc = np.cos(2.0 * np.pi * d3 * mu[None, :, :])
+            comp = np.prod(gauss * osc, axis=2)  # (N, Q)
 
-        d_arr = np.asarray(d, dtype=float)
-        d_sq = np.sum(d_arr**2, axis=1, keepdims=True)  # (N, 1)
-        d_lin = np.sum(d_arr, axis=1, keepdims=True)    # (N, 1)
-
-        # Broadcast across Q components: (N, Q)
-        gauss = np.exp(-2.0 * (np.pi**2) * d_sq * v[None, :])
-        osc = np.cos(2.0 * np.pi * d_lin * mu[None, :])
-        num = np.sum(w[None, :] * gauss * osc, axis=1, keepdims=True)
+        num = np.sum(w[None, :] * comp, axis=1, keepdims=True)
         denom = float(np.sum(w))
         return num / max(denom, 1e-12)
 
 
 class WeightedSum(SmtKernel):
-    """Convex-weighted additive composition of SMT kernel branches:
+    """Identifiable convex-weighted additive composition of SMT kernel branches:
 
-        K(d) = (sum_{j=1}^M w_j * K_j(d)) / (sum_{j=1}^M w_j),
+        K(d) = (K_1(d) + sum_{j=2}^M w_j * K_j(d)) / (1 + sum_{j=2}^M w_j),
 
-    where each branch K_j can be an elementary kernel or a Product of kernels.
-    Weights w_j and branch hyperparameters theta_j are concatenated inside self.theta
-    so SMT's inner MLE optimizer fits (w, theta) jointly in the bilevel loop.
+    Fixing w_1 = 1 removes scale invariance (eliminating the flat direction in COBYLA
+    and matching the exact M - 1 free branch-weight degrees of freedom in BIC).
+    The M - 1 free weights and all leaf hyperparameters theta_j are concatenated inside
+    self.theta and optimized jointly in the inner bilevel MLE problem.
     Normalized so K(0) = 1.
     """
 
@@ -139,14 +163,20 @@ class WeightedSum(SmtKernel):
         self.branches = list(branches)
         self._branch_sizes = [int(np.atleast_1d(b.theta).size) for b in self.branches]
         m = len(self.branches)
-        w_init = np.ones(m, dtype=float) if weights is None else np.asarray(weights, dtype=float)
-        if w_init.size != m:
-            raise ValueError(f"Expected {m} weights, got {w_init.size}")
-        self._weights = np.maximum(w_init, 1e-6)
+        if weights is None:
+            self._free_weights = np.ones(max(m - 1, 0), dtype=float)
+        else:
+            w_arr = np.maximum(np.asarray(weights, dtype=float).ravel(), 1e-6)
+            if w_arr.size != m:
+                raise ValueError(f"Expected {m} weights, got {w_arr.size}")
+            self._free_weights = (w_arr[1:] / w_arr[0]) if m > 1 else np.empty(0, dtype=float)
         super().__init__(self._pack_theta())
 
     def _pack_theta(self) -> np.ndarray:
-        parts = [self._weights] + [np.atleast_1d(b.theta) for b in self.branches]
+        parts = []
+        if self._free_weights.size > 0:
+            parts.append(self._free_weights)
+        parts.extend(np.atleast_1d(b.theta) for b in self.branches)
         return np.concatenate(parts)
 
     @property
@@ -156,29 +186,38 @@ class WeightedSum(SmtKernel):
     @theta.setter
     def theta(self, values) -> None:
         arr = np.atleast_1d(np.asarray(values, dtype=float))
-        m = len(self.branches)
-        self._weights = np.maximum(arr[:m], 1e-8)
-        offset = m
+        n_free = max(len(self.branches) - 1, 0)
+        if n_free > 0:
+            self._free_weights = np.maximum(arr[:n_free], 1e-8)
+        offset = n_free
         for branch, sz in zip(self.branches, self._branch_sizes):
             branch.theta = arr[offset : offset + sz]
             offset += sz
 
     @property
     def normalized_weights(self) -> np.ndarray:
-        w = np.maximum(self._weights, 1e-8)
-        return w / float(np.sum(w))
+        if len(self.branches) == 1:
+            return np.array([1.0], dtype=float)
+        raw = np.concatenate([[1.0], np.maximum(self._free_weights, 1e-8)])
+        return raw / float(np.sum(raw))
+
+    def branch_values(self, d) -> list[np.ndarray]:
+        """Evaluate each weighted branch w_j * K_j(d) individually (for posterior decomposition)."""
+        w_norm = self.normalized_weights
+        return [
+            wj * np.atleast_2d(branch(d)).reshape(-1, 1)
+            for wj, branch in zip(w_norm, self.branches)
+        ]
 
     def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        w_norm = self.normalized_weights
         acc = None
-        for wj, branch in zip(w_norm, self.branches):
-            val = np.atleast_2d(branch(d)).reshape(-1, 1)
-            acc = wj * val if acc is None else acc + wj * val
+        for weighted_val in self.branch_values(d):
+            acc = weighted_val if acc is None else acc + weighted_val
         return acc
 
 
 # ---------------------------------------------------------------------------
-# Non-Stationary Exponential Envelope Kernel for scikit-learn GPR
+# Non-Stationary, Changepoint & Dimensional Kernels for scikit-learn GPR
 # ---------------------------------------------------------------------------
 
 
@@ -226,6 +265,209 @@ class ExpEnvelope(SklearnKernel):
         return f"{tag}(rate={self.rate:.3g})"
 
 
+class ChangepointKernel(SklearnKernel):
+    """Sigmoidal changepoint covariance operator (Lloyd et al., AAAI 2014):
+
+        K_CP(t, t') = (1 - s(t)) K_1(t, t') (1 - s(t')) + s(t) K_2(t, t') s(t'),
+        s(t) = 1 / (1 + exp(-steepness * (t - x0))),
+
+    with exact analytic gradients wrt log(x0), log(steepness), and all inner kernel
+    hyperparameters for L-BFGS-B optimization in scikit-learn GPR.
+    """
+
+    def __init__(
+        self,
+        k1: SklearnKernel,
+        k2: SklearnKernel,
+        x0: float = 1.0,
+        x0_bounds: tuple[float, float] = (1e-2, 1e3),
+        steepness: float = 5.0,
+        steepness_bounds: tuple[float, float] = (0.2, 50.0),
+    ):
+        self.k1 = k1
+        self.k2 = k2
+        self.x0 = float(x0)
+        self.x0_bounds = x0_bounds
+        self.steepness = float(steepness)
+        self.steepness_bounds = steepness_bounds
+
+    @property
+    def hyperparameter_x0(self):
+        return Hyperparameter("x0", "numeric", self.x0_bounds)
+
+    @property
+    def hyperparameter_steepness(self):
+        return Hyperparameter("steepness", "numeric", self.steepness_bounds)
+
+    @property
+    def hyperparameters(self):
+        r = [self.hyperparameter_x0, self.hyperparameter_steepness]
+        for hp in self.k1.hyperparameters:
+            r.append(
+                Hyperparameter(
+                    f"k1__{hp.name}", hp.value_type, hp.bounds, hp.n_elements, hp.fixed
+                )
+            )
+        for hp in self.k2.hyperparameters:
+            r.append(
+                Hyperparameter(
+                    f"k2__{hp.name}", hp.value_type, hp.bounds, hp.n_elements, hp.fixed
+                )
+            )
+        return r
+
+    @property
+    def theta(self):
+        parts = []
+        if not self.hyperparameter_x0.fixed:
+            parts.append(np.array([np.log(self.x0)], dtype=float))
+        if not self.hyperparameter_steepness.fixed:
+            parts.append(np.array([np.log(self.steepness)], dtype=float))
+        parts.append(self.k1.theta)
+        parts.append(self.k2.theta)
+        return np.concatenate(parts)
+
+    @theta.setter
+    def theta(self, theta):
+        idx = 0
+        if not self.hyperparameter_x0.fixed:
+            self.x0 = float(np.exp(theta[idx]))
+            idx += 1
+        if not self.hyperparameter_steepness.fixed:
+            self.steepness = float(np.exp(theta[idx]))
+            idx += 1
+        n1 = len(self.k1.theta)
+        self.k1.theta = theta[idx : idx + n1]
+        self.k2.theta = theta[idx + n1 :]
+
+    @property
+    def bounds(self):
+        parts = []
+        if not self.hyperparameter_x0.fixed:
+            parts.append(np.log(np.atleast_2d(self.x0_bounds)))
+        if not self.hyperparameter_steepness.fixed:
+            parts.append(np.log(np.atleast_2d(self.steepness_bounds)))
+        if self.k1.bounds.size > 0:
+            parts.append(self.k1.bounds)
+        if self.k2.bounds.size > 0:
+            parts.append(self.k2.bounds)
+        return np.vstack(parts) if parts else np.empty((0, 2))
+
+    def _sigmoid(self, X: np.ndarray) -> np.ndarray:
+        z = np.clip(self.steepness * (X[:, 0] - self.x0), -40.0, 40.0)
+        return 1.0 / (1.0 + np.exp(-z))
+
+    def regime_matrices(self, X: np.ndarray, Y: np.ndarray | None = None):
+        """Return (A*K1, B*K2) separately for additive posterior regime decomposition."""
+        X = np.atleast_2d(X)
+        Y_eff = X if Y is None else np.atleast_2d(Y)
+        b_x = self._sigmoid(X)
+        b_y = self._sigmoid(Y_eff)
+        a_x = 1.0 - b_x
+        a_y = 1.0 - b_y
+        K1 = self.k1(X, Y_eff)
+        K2 = self.k2(X, Y_eff)
+        return (a_x[:, None] * a_y[None, :]) * K1, (b_x[:, None] * b_y[None, :]) * K2
+
+    def __call__(self, X, Y=None, eval_gradient: bool = False):
+        X = np.atleast_2d(X)
+        if Y is None:
+            b = self._sigmoid(X)
+            a = 1.0 - b
+            A = a[:, None] * a[None, :]
+            B = b[:, None] * b[None, :]
+            if eval_gradient:
+                K1, dK1 = self.k1(X, eval_gradient=True)
+                K2, dK2 = self.k2(X, eval_gradient=True)
+                K = A * K1 + B * K2
+                grads = []
+                sb = b * a  # sigma * (1 - sigma)
+                if not self.hyperparameter_x0.fixed:
+                    # d(b)/d(log x0) = x0 * (-steepness * b * (1-b))
+                    db = -self.x0 * self.steepness * sb
+                    da = -db
+                    dA = da[:, None] * a[None, :] + a[:, None] * da[None, :]
+                    dB = db[:, None] * b[None, :] + b[:, None] * db[None, :]
+                    grads.append((dA * K1 + dB * K2)[:, :, None])
+                if not self.hyperparameter_steepness.fixed:
+                    # d(b)/d(log steepness) = steepness * (t - x0) * b * (1-b)
+                    db = self.steepness * (X[:, 0] - self.x0) * sb
+                    da = -db
+                    dA = da[:, None] * a[None, :] + a[:, None] * da[None, :]
+                    dB = db[:, None] * b[None, :] + b[:, None] * db[None, :]
+                    grads.append((dA * K1 + dB * K2)[:, :, None])
+                if dK1.shape[2] > 0:
+                    grads.append(A[:, :, None] * dK1)
+                if dK2.shape[2] > 0:
+                    grads.append(B[:, :, None] * dK2)
+                dK = np.concatenate(grads, axis=2) if grads else np.empty((X.shape[0], X.shape[0], 0))
+                return K, dK
+            return A * self.k1(X) + B * self.k2(X)
+
+        if eval_gradient:
+            raise ValueError("Gradient can only be evaluated when Y is None.")
+        Y = np.atleast_2d(Y)
+        b_x = self._sigmoid(X)
+        b_y = self._sigmoid(Y)
+        a_x = 1.0 - b_x
+        a_y = 1.0 - b_y
+        return (a_x[:, None] * a_y[None, :]) * self.k1(X, Y) + (b_x[:, None] * b_y[None, :]) * self.k2(X, Y)
+
+    def diag(self, X):
+        X = np.atleast_2d(X)
+        b = self._sigmoid(X)
+        a = 1.0 - b
+        return (a**2) * self.k1.diag(X) + (b**2) * self.k2.diag(X)
+
+    def is_stationary(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return f"CP(x0={self.x0:.3g}, s={self.steepness:.3g}; {self.k1} -> {self.k2})"
+
+
+class DimKernel(SklearnKernel):
+    """Wrap any sklearn kernel to act on a single input dimension `dim` (for d > 1 ANOVA trees)."""
+
+    def __init__(self, base_kernel: SklearnKernel, dim: int = 0):
+        self.base_kernel = base_kernel
+        self.dim = int(dim)
+
+    @property
+    def hyperparameters(self):
+        return [
+            Hyperparameter(f"base__{hp.name}", hp.value_type, hp.bounds, hp.n_elements, hp.fixed)
+            for hp in self.base_kernel.hyperparameters
+        ]
+
+    @property
+    def theta(self):
+        return self.base_kernel.theta
+
+    @theta.setter
+    def theta(self, theta):
+        self.base_kernel.theta = theta
+
+    @property
+    def bounds(self):
+        return self.base_kernel.bounds
+
+    def __call__(self, X, Y=None, eval_gradient: bool = False):
+        Xd = np.atleast_2d(X)[:, [self.dim]]
+        Yd = None if Y is None else np.atleast_2d(Y)[:, [self.dim]]
+        return self.base_kernel(Xd, Yd, eval_gradient=eval_gradient)
+
+    def diag(self, X):
+        Xd = np.atleast_2d(X)[:, [self.dim]]
+        return self.base_kernel.diag(Xd)
+
+    def is_stationary(self) -> bool:
+        return self.base_kernel.is_stationary()
+
+    def __repr__(self) -> str:
+        return f"{self.base_kernel}[d={self.dim}]"
+
+
 def smt_product(leaves: list[SmtKernel]) -> SmtKernel:
     """Multiply a non-empty list of SMT kernels left-to-right."""
     acc = leaves[0]
@@ -250,5 +492,5 @@ def build_smt_leaf(name: str, params: dict, std_x: float, omegas: list[float]) -
     if name == "SM":
         w = params.get("omega", omegas[0] if omegas else 2.0 * np.pi)
         mu = max(w * std_x / (2.0 * np.pi), 1e-3)
-        return SpectralMixture([1.0, 0.02, mu], n_components=1)
-    raise ValueError(f"Unknown SMT leaf: {name!r}")
+        return SpectralMixture(theta=[1.0, 0.02, mu], n_components=1)
+    raise ValueError(f"Unknown SMT leaf kernel: {name!r}")

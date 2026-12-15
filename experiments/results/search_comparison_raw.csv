@@ -1,0 +1,61 @@
+case,method,seed,best_BIC,best_CVLOO,test_RMSE,IS95,n_cells,n_pareto,best_tree,elapsed_s
+traffic,Random-Search,0,741.525,0.02929,99.1403,254.6516,14,2,w1*M32 + w2*PER[P=1.00]*PER[P=4.00],23.58
+traffic,Random-Search,1,780.903,0.03421,53.73212,247.9174,11,1,w1*M32*RQ + w2*PER[P=0.50]*SE,13.78
+traffic,Random-Search,2,743.741,0.02896,52.00617,169.661,13,1,w1*LIN + w2*M32*PER[P=1.00] + w3*RQ,14.49
+traffic,Random-Search,3,745.904,0.02984,50.36999,215.5688,15,1,w1*LIN + w2*M32 + w3*PER[P=0.50]*RQ,22.47
+traffic,Random-Search,4,756.603,0.03055,145.92408,614.5224,12,1,w1*M32*PER[P=1.00] + w2*PER[P=4.00]*RQ,13.29
+traffic,CKS-Greedy,0,747.988,0.0288,24.97781,181.5672,9,1,w1*PER[P=1.00] + w2*RQ + w3*SE,17.01
+traffic,CKS-Greedy,1,743.229,0.03048,50.97866,186.7496,9,1,w1*LIN*RQ + w2*PER[P=1.00],22.15
+traffic,CKS-Greedy,2,748.076,0.03044,123.84003,254.8103,9,1,w1*M32 + w2*PER[P=1.00] + w3*RQ,18.12
+traffic,CKS-Greedy,3,747.077,0.02993,130.62515,300.4418,9,1,w1*PER[P=1.00]*RQ + w2*RQ,19.29
+traffic,CKS-Greedy,4,743.229,0.0288,50.97866,186.7496,9,1,w1*LIN*RQ + w2*PER[P=1.00],20.2
+traffic,MAP-Elites,0,739.136,0.02847,85.66526,1338.376,11,2,w1*EXPG + w2*PER[P=1.00] + w3*RQ,26.2
+traffic,MAP-Elites,1,789.661,0.03684,308.40407,5104.7515,10,1,w1*EXPG*PER[P=1.00] + w2*SE,9.71
+traffic,MAP-Elites,2,749.656,0.02976,46.24521,181.8621,10,1,w1*EXPG*PER[P=1.00] + w2*RQ + w3*SE,14.42
+traffic,MAP-Elites,3,743.038,0.02935,84.93623,1176.6606,12,1,w1*EXPG + w2*M32*PER[P=4.00] + w3*PER[P=1.00]*SE,24.47
+traffic,MAP-Elites,4,758.057,0.03612,133.17719,319.1106,12,3,w1*PER[P=1.00] + w2*RQ,12.96
+damped_flutter_damped,Random-Search,0,-93.544,0.02112,0.00888,0.0846,14,1,w1*EXPD*PER[P=1.28] + w2*EXPG*LIN + w3*LIN*PER[P=1.28],8.72
+damped_flutter_damped,Random-Search,1,-82.102,0.0244,0.08372,0.509,11,1,w1*M32*RQ + w2*PER[P=0.85]*SE,8.14
+damped_flutter_damped,Random-Search,2,-130.865,0.0206,0.00903,0.0835,13,1,w1*EXPD + w2*EXPD*PER[P=1.03] + w3*LIN,10.25
+damped_flutter_damped,Random-Search,3,-93.174,0.01921,0.07962,0.5235,15,3,w1*PER[P=1.03]*RQ,12.47
+damped_flutter_damped,Random-Search,4,-134.19,0.02012,0.00473,0.077,12,1,w1*EXPD + w2*EXPD*PER[P=1.28] + w3*SE,9.1
+damped_flutter_damped,CKS-Greedy,0,-96.858,0.02425,0.08372,0.509,10,3,w1*PER[P=0.85]*SE,4.82
+damped_flutter_damped,CKS-Greedy,1,-96.858,0.01981,0.08372,0.509,10,3,w1*PER[P=0.85]*SE,4.9
+damped_flutter_damped,CKS-Greedy,2,-96.858,0.01981,0.08372,0.509,10,3,w1*PER[P=0.85]*SE,6.77
+damped_flutter_damped,CKS-Greedy,3,-96.858,0.01248,0.08372,0.509,10,2,w1*PER[P=0.85]*SE,6.02
+damped_flutter_damped,CKS-Greedy,4,-96.858,0.01981,0.08372,0.509,10,3,w1*PER[P=0.85]*SE,4.09
+damped_flutter_damped,MAP-Elites,0,-89.472,0.02249,0.08404,0.5094,12,3,w1*EXPG*LIN + w2*PER[P=1.28]*SE,10.37
+damped_flutter_damped,MAP-Elites,1,-50.998,0.02854,0.08382,3.7363,12,4,w1*SE,6.58
+damped_flutter_damped,MAP-Elites,2,-96.858,0.0244,0.08372,0.509,11,1,w1*PER[P=0.85]*SE,6.96
+damped_flutter_damped,MAP-Elites,3,-84.118,0.0192,0.10092,0.5191,11,2,w1*LIN*PER[P=1.28] + w2*PER[P=1.03]*SE,7.87
+damped_flutter_damped,MAP-Elites,4,-89.477,0.0244,0.084,0.509,13,2,w1*EXPD + w2*PER[P=0.85]*RQ,5.78
+damped_flutter_growth,Random-Search,0,-20.396,0.08649,0.14119,0.6834,14,1,w1*EXPG*PER[P=0.85] + w2*RQ,11.69
+damped_flutter_growth,Random-Search,1,68.754,0.1092,3.65759,19.0139,11,3,w1*M32*RQ + w2*PER[P=0.85]*SE,8.77
+damped_flutter_growth,Random-Search,2,58.186,0.11596,3.50672,13.4966,13,4,w1*PER[P=1.28]*RQ,11.43
+damped_flutter_growth,Random-Search,3,58.186,0.11216,3.50668,13.4961,15,3,w1*PER[P=1.03]*RQ,13.55
+damped_flutter_growth,Random-Search,4,56.148,0.02201,4.67966,27.0905,12,2,w1*PER[P=0.85]*SE,12.56
+damped_flutter_growth,CKS-Greedy,0,56.148,0.10683,4.67947,27.0859,10,2,w1*PER[P=1.03]*SE,7.08
+damped_flutter_growth,CKS-Greedy,1,56.148,0.12689,4.67947,27.0859,10,2,w1*PER[P=1.03]*SE,7.87
+damped_flutter_growth,CKS-Greedy,2,56.148,0.11216,4.67947,27.0859,10,2,w1*PER[P=1.03]*SE,6.68
+damped_flutter_growth,CKS-Greedy,3,56.148,0.10683,4.67947,27.0859,10,1,w1*PER[P=1.03]*SE,8.52
+damped_flutter_growth,CKS-Greedy,4,56.148,0.10683,4.67947,27.0859,10,2,w1*PER[P=1.03]*SE,8.27
+damped_flutter_growth,MAP-Elites,0,62.528,0.10748,3.3037,18.126,12,4,w1*EXPG*LIN + w2*PER[P=1.28]*SE,13.38
+damped_flutter_growth,MAP-Elites,1,78.192,0.11412,11.12486,83.3155,12,3,w1*SE,6.82
+damped_flutter_growth,MAP-Elites,2,56.148,0.12893,4.67966,27.0905,10,1,w1*PER[P=0.85]*SE,8.83
+damped_flutter_growth,MAP-Elites,3,58.51,0.12632,3.85348,44.2074,11,2,w1*LIN*PER[P=1.28] + w2*PER[P=1.03]*SE,10.85
+damped_flutter_growth,MAP-Elites,4,78.192,0.14871,11.12486,83.3155,12,3,w1*SE,7.86
+hale_gust,Random-Search,0,-413.515,0.00382,1.20305,16.4343,11,3,CP(SE -> LIN*PER[P=1.13]),25.27
+hale_gust,Random-Search,1,-397.641,0.00378,0.64286,11.619,12,3,w1*EXPG + w2*LIN*RQ,23.53
+hale_gust,Random-Search,2,-396.95,0.00399,0.11897,0.4508,9,4,CP(LIN*RQ -> LIN),21.94
+hale_gust,Random-Search,3,-386.48,0.00405,0.16993,0.9896,13,3,CP(RQ -> EXPD*RQ),23.97
+hale_gust,Random-Search,4,-408.074,0.00397,0.4923,4.1433,11,1,CP(LIN -> M32*PER[P=1.13]),22.01
+hale_gust,CKS-Greedy,0,-428.664,0.0038,1.26076,33.643,7,2,CP(RQ -> PER[P=1.70]),18.53
+hale_gust,CKS-Greedy,1,-428.664,0.00413,1.26076,33.643,7,1,CP(RQ -> PER[P=1.70]),17.13
+hale_gust,CKS-Greedy,2,-428.664,0.00388,1.26076,33.643,7,1,CP(RQ -> PER[P=1.70]),18.56
+hale_gust,CKS-Greedy,3,-428.664,0.00388,1.26076,33.643,7,1,CP(RQ -> PER[P=1.70]),17.14
+hale_gust,CKS-Greedy,4,-428.664,0.00388,1.26076,33.643,7,1,CP(RQ -> PER[P=1.70]),18.42
+hale_gust,MAP-Elites,0,-399.793,0.00384,0.19066,4.5365,13,1,CP(PER[P=1.13] -> RQ*SE),22.14
+hale_gust,MAP-Elites,1,-399.455,0.0039,0.26126,3.9994,11,3,w1*LIN*RQ + w2*SE,18.93
+hale_gust,MAP-Elites,2,-401.446,0.00383,0.56855,10.4341,13,2,w1*LIN*RQ + w2*SE,15.35
+hale_gust,MAP-Elites,3,-437.179,0.00395,1.50539,21.195,14,2,CP(RQ -> PER[P=0.85]*SE),17.64
+hale_gust,MAP-Elites,4,-424.009,0.00352,1.25542,35.3153,10,3,CP(EXPG*PER[P=0.85] -> PER[P=1.70]),27.13

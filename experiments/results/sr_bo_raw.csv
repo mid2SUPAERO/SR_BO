@@ -1,0 +1,31 @@
+problem,strategy,seed,init_regret,mid_regret_10,final_regret,final_kernel,final_leaves
+modulated_flutter,plain_bo,0,0.53865,0.03142,0.0,w1*SE,1
+modulated_flutter,plain_bo,1,0.69193,0.17149,0.0,w1*SE,1
+modulated_flutter,plain_bo,2,0.01786,0.01786,0.0,w1*SE,1
+modulated_flutter,plain_bo,3,0.54338,0.16802,0.00246,w1*SE,1
+modulated_flutter,plain_bo,4,0.07599,0.02961,0.0,w1*SE,1
+modulated_flutter,periodic_bo,0,0.53865,0.0,0.0,w1*PER[P=1.00]*SE,2
+modulated_flutter,periodic_bo,1,0.69193,0.0,0.0,w1*PER[P=1.00]*SE,2
+modulated_flutter,periodic_bo,2,0.01786,0.0,0.0,w1*PER[P=1.00]*SE,2
+modulated_flutter,periodic_bo,3,0.54338,0.0,0.0,w1*PER[P=1.00]*SE,2
+modulated_flutter,periodic_bo,4,0.07599,0.0,0.0,w1*PER[P=1.00]*SE,2
+modulated_flutter,progressive_sr_bo,0,0.53865,0.0,0.0,w1*EXPG + w2*LIN*PER[P=2.09],3
+modulated_flutter,progressive_sr_bo,1,0.69193,0.01253,0.0,w1*SE,1
+modulated_flutter,progressive_sr_bo,2,0.01786,0.01786,0.0,w1*SE,1
+modulated_flutter,progressive_sr_bo,3,0.54338,0.01767,0.0,w1*EXPD + w2*EXPG + w3*PER[P=2.86]*SE,4
+modulated_flutter,progressive_sr_bo,4,0.07599,0.05338,0.0,w1*M32 + w2*PER[P=1.52]*SE,3
+damped_cosine,plain_bo,0,0.47841,0.0,0.0,w1*SE,1
+damped_cosine,plain_bo,1,0.3819,0.00373,0.00026,w1*SE,1
+damped_cosine,plain_bo,2,0.00908,0.00026,0.00026,w1*SE,1
+damped_cosine,plain_bo,3,0.00277,0.00277,0.0,w1*SE,1
+damped_cosine,plain_bo,4,0.34159,0.00451,0.0,w1*SE,1
+damped_cosine,periodic_bo,0,0.47841,0.0,0.0,w1*PER[P=1.00]*SE,2
+damped_cosine,periodic_bo,1,0.3819,0.36749,0.0,w1*PER[P=1.00]*SE,2
+damped_cosine,periodic_bo,2,0.00908,0.0,0.0,w1*PER[P=1.00]*SE,2
+damped_cosine,periodic_bo,3,0.00277,0.00277,0.0,w1*PER[P=1.00]*SE,2
+damped_cosine,periodic_bo,4,0.34159,0.00026,0.00026,w1*PER[P=1.00]*SE,2
+damped_cosine,progressive_sr_bo,0,0.47841,0.0,0.0,w1*SE,1
+damped_cosine,progressive_sr_bo,1,0.3819,0.23894,0.00373,w1*PER[P=1.27],1
+damped_cosine,progressive_sr_bo,2,0.00908,0.0,0.0,w1*SE,1
+damped_cosine,progressive_sr_bo,3,0.00277,0.00277,0.0,w1*EXPD*SE,2
+damped_cosine,progressive_sr_bo,4,0.34159,0.00373,0.0,w1*PER[P=1.27]*SE + w2*RQ,3

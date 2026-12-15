@@ -1,0 +1,5 @@
+case,variant,BIC_med,BIC_iqr,RMSE_med,RMSE_iqr,exact_recovery_rate
+damped_flutter_damped,MAP-Elites (add-only),-82.09,20.45,0.0838,0.0381,1/5
+damped_flutter_damped,MAP-Elites (add+mul),-148.95,11.07,0.0047,0.0,5/5
+damped_flutter_growth,MAP-Elites (add-only),59.21,17.95,5.7573,6.0647,1/5
+damped_flutter_growth,MAP-Elites (add+mul),56.15,1.04,4.6795,0.0329,1/5

@@ -1,0 +1,13 @@
+case,title,method,BIC_med,BIC_iqr,RMSE_med,RMSE_iqr,cells_med,cells_iqr,pareto_med,top_tree
+traffic,Airline Traffic (log-space),Random-Search,745.9,12.86,53.7321,47.1341,13.0,2.0,1.0,w1*M32 + w2*PER[P=1.00]*PER[P=4.00]
+traffic,Airline Traffic (log-space),CKS-Greedy,747.08,4.76,50.9787,72.8614,9.0,0.0,1.0,w1*LIN*RQ + w2*PER[P=1.00]
+traffic,Airline Traffic (log-space),MAP-Elites,749.66,15.02,85.6653,48.241,11.0,2.0,1.0,w1*EXPG + w2*PER[P=1.00] + w3*RQ
+damped_flutter_damped,Analytical Damped Flutter,Random-Search,-93.54,37.69,0.009,0.0707,13.0,2.0,1.0,w1*EXPD + w2*EXPD*PER[P=1.28] + w3*SE
+damped_flutter_damped,Analytical Damped Flutter,CKS-Greedy,-96.86,0.0,0.0837,0.0,10.0,0.0,3.0,w1*PER[P=0.85]*SE
+damped_flutter_damped,Analytical Damped Flutter,MAP-Elites,-89.47,5.36,0.084,0.0002,12.0,1.0,2.0,w1*PER[P=0.85]*SE
+damped_flutter_growth,Analytical Growing Flutter,Random-Search,58.19,2.04,3.5067,0.1509,13.0,2.0,3.0,w1*EXPG*PER[P=0.85] + w2*RQ
+damped_flutter_growth,Analytical Growing Flutter,CKS-Greedy,56.15,0.0,4.6795,0.0,10.0,0.0,2.0,w1*PER[P=1.03]*SE
+damped_flutter_growth,Analytical Growing Flutter,MAP-Elites,62.53,19.68,4.6797,7.2714,12.0,1.0,3.0,w1*PER[P=0.85]*SE
+hale_gust,HALE Full Gust (with Changepoint),Random-Search,-397.64,11.12,0.4923,0.4729,11.0,1.0,3.0,CP(SE -> LIN*PER[P=1.13])
+hale_gust,HALE Full Gust (with Changepoint),CKS-Greedy,-428.66,0.0,1.2608,0.0,7.0,0.0,1.0,CP(RQ -> PER[P=1.70])
+hale_gust,HALE Full Gust (with Changepoint),MAP-Elites,-401.45,24.22,0.5685,0.9942,13.0,2.0,2.0,CP(RQ -> PER[P=0.85]*SE)

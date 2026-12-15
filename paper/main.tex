@@ -1,7 +1,7 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%% AeroBest 2027 Manuscript — Automated GP Kernel Cooking via SR_BO %%
+%% AeroBest 2027 Manuscript - Automated GP Kernel Cooking via SR_BO %%
 %% IV ECCOMAS Thematic Conference on MDO of Aerospace Systems       %%
-%% Ponta Delgada, Azores, Portugal — 23-25 March 2027               %%
+%% Ponta Delgada, Azores, Portugal - 23-25 March 2027               %%
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \documentclass[final]{AeroBest_paper}
 
@@ -24,6 +24,7 @@
 \newcommand{\eqnref}[1]{Eq.~(\ref{#1})}
 \newcommand{\figref}[1]{Fig.~\ref{#1}}
 \newcommand{\tabref}[1]{Table~\ref{#1}}
+\newcommand{\secref}[1]{Section~\ref{#1}}
 \newcommand{\R}{\mathbb{R}}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -53,9 +54,9 @@ joseph.morlier@isae-supaero.fr}
 % Abstract and keywords
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-\abstract{Gaussian process (GP) surrogates are widely used in aerospace design optimization and physical forecasting because they combine nonlinear prediction with closed-form uncertainty quantification. In practice, however, extrapolation accuracy depends strongly on selecting an appropriate covariance kernel. Standard stationary kernels tend to revert toward a flat mean outside the training interval, whereas hand-crafted composite kernels require domain expertise and careful frequency initialization. Building on our open-source kernel composition framework in the Surrogate Modeling Toolbox (SMT), this paper formulates automated kernel design (``kernel cooking'') as a bilevel symbolic regression problem. Candidate covariance functions are represented as depth- and width-bounded weighted expression trees combining additive and multiplicative leaves, including rational quadratic, periodic, spectral mixture, and non-stationary exponential envelope kernels. In the inner problem, branch weights and kernel hyperparameters are optimized jointly by maximum likelihood, while exact analytical leave-one-out cross-validation (CVLOO) is obtained directly from the fitted Cholesky factorization with zero refits. In the outer loop, a two-dimensional MAP-Elites search maps kernel trees across complexity and regularity niches, returning a diverse archive of inspectable surrogates. Across canonical time series and aerospace dynamics (Mauna Loa CO$_2$, airline passenger traffic, analytical damped and growing aeroelastic flutter, and High-Altitude Long-Endurance [HALE] wing gust responses), automated kernel cooking reduces extrapolation RMSE by 18$\times$ to 24$\times$ on analytical flutter over default GPs, matches or improves upon hand-crafted AeroBest 2025 recipes on Mauna Loa (0.57 vs.\ 0.66 RMSE) and airline traffic (48.1 vs.\ 56.7 RMSE), and highlights the remaining challenges of multi-regime aeroelastic transients. All code and reproducible benchmarks are publicly available at \url{https://github.com/mid2SUPAERO/SR_BO}.}
+\abstract{Gaussian process (GP) surrogates are widely used in aerospace design optimization and physical forecasting because they combine nonlinear prediction with closed-form uncertainty quantification. In practice, however, extrapolation accuracy depends strongly on choosing an appropriate covariance kernel. Standard stationary kernels tend to revert toward a flat mean outside the training interval, whereas hand-crafted composite kernels require domain expertise and careful frequency initialization. Building on our open-source kernel composition library in the Surrogate Modeling Toolbox (SMT), this paper formulates automated kernel design (``kernel cooking'') as a bilevel symbolic regression problem. Candidate covariance functions are represented as algebraically simplified, depth- and width-bounded weighted expression trees combining additive and multiplicative leaves, including rational quadratic, periodic, spectral mixture, non-stationary exponential envelope, and sigmoidal changepoint operators. In the inner problem, identifiable branch weights and kernel hyperparameters are optimized jointly by maximum likelihood, while exact profile log-likelihood (BIC) and exact analytical Dubrule leave-one-out cross-validation (CVLOO) are extracted directly from the fitted Cholesky factorization with zero refits. In the outer loop, a two-dimensional MAP-Elites search initialized exclusively from elementary depth-1 leaves illuminates kernel trees across complexity and regularity niches. Across eight cross-domain benchmarks (Mauna Loa CO$_2$, airline passenger traffic, cardinal sine, analytical damped and growing aeroelastic flutter, and real High-Altitude Long-Endurance [HALE] wing gust responses), multi-seed comparisons against greedy Compositional Kernel Search (CKS) and Random Search show that cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys (5/5 exact recovery and 18$\times$ RMSE reduction on damped flutter, where greedy CKS is trapped 5/5 times). On real HALE wing data, elementary-seeded MAP-Elites discovers a calibrated damped ringdown surrogate (0.060 RMSE, 100\% coverage), while a 2D spatio-temporal Changepoint ANOVA kernel cuts multi-station wing-displacement RMSE nearly in half (0.066 vs.\ 0.118). Finally, coupling progressive complexity control with Expected Improvement demonstrates closed-loop kernel-cooking Bayesian optimization. All code, unit tests, and reproducible benchmarks are hosted at \url{https://github.com/mid2SUPAERO/SR_BO}.}
 
-\keywords{Gaussian processes, Kernel composition, Symbolic regression, MAP-Elites, Spectral mixture kernels, Aeroelastic flutter, Surrogate Modeling Toolbox (SMT)}
+\keywords{Gaussian processes, Kernel composition, Symbolic regression, MAP-Elites, Spectral mixture kernels, Changepoint kernels, Aeroelastic flutter, Bayesian optimization, Surrogate Modeling Toolbox (SMT)}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \begin{document}
@@ -64,162 +65,198 @@ joseph.morlier@isae-supaero.fr}
 \section{Introduction}
 \label{sec:intro}
 
-Surrogate modeling is central to aerospace Multidisciplinary Design Optimization (MDO), flight-envelope exploration, and dynamic response forecasting, where high-fidelity aeroelastic or computational fluid dynamics simulations are too expensive to query exhaustively~\cite{saves2024smt,colombo2023hale}. Gaussian Process (GP) regression, or Kriging, is attractive in these settings because it yields both mean predictions and posterior variance estimates~\cite{rasmussen2006gpml}. Yet a GP extrapolates only according to the structural prior encoded in its covariance kernel. Default stationary kernels, such as the squared exponential (SE) or Mat{\'e}rn families, revert toward the trend outside the training range and miss cyclic, multi-scale, or exponentially growing and decaying oscillations.
+Surrogate modeling is central to aerospace Multidisciplinary Design Optimization (MDO), flight-envelope exploration, and aeroelastic response forecasting, where high-fidelity structural or coupled fluid-structure simulations are too expensive to query exhaustively~\cite{saves2024smt,colombo2023hale}. Gaussian Process (GP) regression, or Kriging, is particularly appealing in engineering because it provides closed-form posterior mean predictions alongside calibrated predictive variances~\cite{rasmussen2006gpml}. Yet a GP extrapolates strictly according to the structural prior encoded in its covariance kernel. Default stationary kernels, such as the squared exponential (SE) or Mat{\'e}rn families, revert toward the trend outside the training range and miss cyclic, multi-scale, piecewise, or exponentially growing and decaying oscillations.
 
-In previous work presented at AeroBest 2025~\cite{gonel2025aerobest}, we extended the Surrogate Modeling Toolbox (SMT~2.0)~\cite{saves2024smt} with user-defined periodic and rational quadratic kernels and algebraic composition operators ($+$ and $\times$). Hand-crafted composite kernels reduced forecasting error by factors of $2\times$ to $5\times$ on Mauna Loa atmospheric CO$_2$ and airline passenger traffic. However, manual ``kernel cooking'' still suffers from three practical bottlenecks: (i)~identifying the right additive and multiplicative structure requires expert trial and error; (ii)~unweighted sums in SMT share a single variance scale across branches, inflating long-horizon uncertainty bands; and (iii)~periodic and spectral kernels are sensitive to frequency initialization and fail on non-stationary amplitude growth or aeroelastic damping unless combined with non-stationary envelopes.
+In previous work presented at AeroBest 2025~\cite{gonel2025aerobest}, we extended the Surrogate Modeling Toolbox (SMT~2.0)~\cite{saves2024smt} with user-defined periodic and rational quadratic kernels and algebraic composition operators ($+$ and $\times$). Hand-crafted composite kernels reduced forecasting error by factors of $2\times$ to $5\times$ on Mauna Loa atmospheric CO$_2$ and airline passenger traffic, while outperforming recurrent neural baselines on small-data regimes. However, manual ``kernel cooking'' exposes four practical bottlenecks: (i)~assembling effective additive and multiplicative recipes relies on expert trial and error; (ii)~unweighted sums in SMT share a single variance scale across branches, inflating long-horizon predictive intervals; (iii)~stationary periodic kernels cannot represent exponential aeroelastic damping/divergence or abrupt regime transitions (such as discrete gust encounters transitioning into free wing ringdown); and (iv)~greedy search strategies can stall in deceptive local optima when individual building blocks perform poorly in isolation.
 
-Compositional kernel search~\cite{duvenaud2013cks}, the Automatic Statistician~\cite{lloyd2014abcd}, and Bayesian model selection~\cite{malkomes2016boms} showed that covariance functions can be discovered automatically as symbolic expression trees. In parallel, interpretable low-complexity GP analyses of real physical data, such as Rasmussen's climate modeling of atmospheric CO$_2$ and global temperature~\cite{rasmussen2024climate}, illustrate how simple composite priors reveal underlying physical regimes.
+Automated kernel discovery has been explored through greedy Compositional Kernel Search (CKS)~\cite{duvenaud2013cks}, the Automatic Statistician with changepoint operators (ABCD)~\cite{lloyd2014abcd}, and Bayesian optimization over model spaces (BOMS)~\cite{malkomes2016boms}. In parallel, Rasmussen's interpretable GP analyses of atmospheric CO$_2$ and global temperature~\cite{rasmussen2024climate} demonstrate that additive kernel decompositions yield physically meaningful latent components (secular trends, seasonal cycles, local anomalies) rather than opaque black-box fits.
 
-This paper bridges symbolic regression~\cite{cranmer2023pysr}, quality-diversity evolutionary search (MAP-Elites~\cite{mouret2015mapelites}), and open-source SMT kernel engineering~\cite{saves2024smt,gonel2025aerobest}. Our contributions are threefold:
+This paper connects symbolic regression~\cite{cranmer2023pysr}, Quality-Diversity evolutionary search (MAP-Elites~\cite{mouret2015mapelites}), open-source SMT kernel engineering~\cite{saves2024smt,gonel2025aerobest}, and closed-loop Bayesian optimization~\cite{jones1998ego,lafage2022egobox}. Our contributions are fourfold:
 \begin{enumerate}
-    \item \textbf{Weighted kernel trees and native SMT spectral kernels:} We implement convex-weighted additive trees $K_{\text{tree}} = \sum_{j=1}^M w_j B_j$ (bounded in width $W_{\max}$ and multiplicative depth $D_{\max}$) where branch weights $w_j$ and kernel hyperparameters $\theta$ are fitted jointly in the inner maximum-likelihood problem. We also add a native SMT \emph{Spectral Mixture} kernel~\cite{wilson2013sm} initialized from the detrended periodogram, alongside non-stationary exponential envelope kernels (\texttt{EXPD}/\texttt{EXPG}) for aeroelastic flutter.
-    \item \textbf{Quality-diversity MAP-Elites with exact analytical CVLOO:} Instead of returning one greedy tree, we map kernel structures onto a 2D archive indexed by complexity (leaf count) and regularity niche (\emph{rough}, \emph{smooth}, \emph{periodic}, \emph{non-stationary}). Every candidate is scored by both the Bayesian Information Criterion (BIC) and exact analytical Dubrule leave-one-out cross-validation (CVLOO)~\cite{dubrule1983cross} computed from the fitted Cholesky factor with zero extra GP fits.
-    \item \textbf{Reproducible cross-domain benchmarks:} We release a self-contained Python library and offline benchmark suite (\url{https://github.com/mid2SUPAERO/SR_BO}) covering Mauna Loa CO$_2$~\cite{keeling1978maunaloa}, Box--Jenkins / TSDL airline passenger traffic~\cite{box2015time,yang2020tsdl}, analytical damped and growing aeroelastic flutter, and real High-Altitude Long-Endurance (HALE) wing gust trajectories~\cite{colombo2023hale}.
+    \item \textbf{Identifiable weighted trees, spectral mixtures, and non-stationary/changepoint operators:} We formulate bounded weighted expression trees with $M-1$ identifiable branch weights ($w_1=1$) optimized jointly with leaf parameters $\theta$, extend SMT with native $d$-dimensional \emph{Spectral Mixture}~\cite{wilson2013sm} and \emph{Rational Quadratic} kernels, and introduce analytic-gradient exponential envelopes (\texttt{EXPD}/\texttt{EXPG}), sigmoidal changepoints (\texttt{CP}), and dimensional ANOVA wrappers (\texttt{DimKernel}) verified to $<10^{-9}$ against finite differences.
+    \item \textbf{Exact likelihood, exact analytical CVLOO, and exact posterior decomposition:} We derive and unit-test (to $<10^{-11}$) exact raw-scale Gaussian profile log-likelihood and exact Dubrule leave-one-out cross-validation (CVLOO)~\cite{dubrule1983cross} for both SMT and scikit-learn GPs, exact log-normal negative log predictive density (NLPD) for positive series, and closed-form additive/changepoint posterior component decomposition.
+    \item \textbf{Unbiased evolutionary evaluation and epistasis diagnosis:} Removing hand-crafted composite seeds (\emph{elementary depth-1 initialization} plus algebraic tree simplification), we benchmark MAP-Elites head-to-head against greedy CKS~\cite{duvenaud2013cks} and Random Search over 5 seeds at equal budget. We identify a multiplicative epistasis trap on aeroelastic flutter where greedy CKS fails 5/5 times, and prove via ablation that cross-niche multiplicative recombination inside MAP-Elites raises exact recovery from 1/5 to 5/5.
+    \item \textbf{Aerospace HALE validation and closed-loop progressive SR-BO:} Across eight 1D benchmarks, a joint 2D spatio-temporal High-Altitude Long-Endurance (HALE) wing surrogate~\cite{colombo2023hale}, and closed-loop Expected Improvement optimization with progressive complexity control, we release all offline datasets, unit tests, and reproducible scripts at \url{https://github.com/mid2SUPAERO/SR_BO}.
 \end{enumerate}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Bilevel Weighted-Tree Kernel Cooking}
 \label{sec:method}
 
-\subsection{Gaussian Processes, BIC, and Exact Analytical CVLOO}
+\subsection{Exact Profile Likelihood, BIC, and Dubrule Analytical CVLOO}
+\label{sec:exact_math}
 
-Consider $n$ scalar observations $\mathcal{D} = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \R^d$ ($d=1$ for time-series forecasting). Under a universal Kriging prior $Y(x) = f_{\text{trend}}(x)^\top \beta + Z(x)$ with $Z \sim \mathcal{GP}(0, \sigma^2 R_\theta(x, x'))$ and additive noise variance $\eta^2$, the regularized correlation matrix is $R = R_\theta(X, X) + \tilde{\eta}^2 I_n$. In SMT~\cite{saves2024smt}, the Cholesky factor $C$ ($R = C C^\top$) and the thin QR decomposition of the whitened trend matrix $C^{-1} F = Q G$ are computed once during training, together with the dual weights $\gamma = P_{\text{OK}} \tilde{y}$, where $\tilde{y}$ denotes the standardized targets and
+Consider $n$ observations $\mathcal{D} = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \R^d$. Under a universal Kriging prior $Y(x) = f_{\text{trend}}(x)^\top \beta + Z(x)$ with $Z \sim \mathcal{GP}(0, \sigma^2 R_\theta(x, x'))$ and regularized correlation matrix $R = R_\theta(X, X) + \tilde{\eta}^2 I_n$, SMT~\cite{saves2024smt} computes once during training the lower Cholesky factor $C$ ($R = C C^\top$), the thin QR factorization of the whitened trend matrix $C^{-1} F = Q G$, the dual weights $\gamma = C^{-\top}\rho = P_{\text{OK}} \tilde{y}$ on standardized targets $\tilde{y} = (y - \bar{y})/\sigma_y$, and the raw-scale variance estimate $\hat{\sigma}_{\text{raw}}^2 = \sigma_y^2 \|\rho\|_2^2 / (n - p_{\text{trend}})$, where
 \begin{equation}
 \label{eq:pok}
 P_{\text{OK}} = R^{-1} - R^{-1} F (F^\top R^{-1} F)^{-1} F^\top R^{-1} = C^{-\top} \bigl(I_n - Q Q^\top\bigr) C^{-1}.
 \end{equation}
-Using Dubrule's exact cross-validation identity~\cite{dubrule1983cross}, the leave-one-out prediction residual $e_i^{\text{LOO}}$ and predictive variance $v_i^{\text{LOO}}$ at every training point $i = 1, \dots, n$ follow directly in closed form without refitting the GP:
+Using Dubrule's exact cross-validation identity~\cite{dubrule1983cross}, the leave-one-out residual and predictive variance at every training point $i = 1, \dots, n$ follow directly in raw target units with zero GP refits:
 \begin{equation}
 \label{eq:cvloo}
 e_i^{\text{LOO}} = \sigma_y \frac{\gamma_i}{(P_{\text{OK}})_{ii}}, \qquad
-v_i^{\text{LOO}} = \sigma_y^2 \frac{\hat{\sigma}^2}{(P_{\text{OK}})_{ii}},
+v_i^{\text{LOO}} = \frac{\hat{\sigma}_{\text{raw}}^2}{(P_{\text{OK}})_{ii}}, \qquad
+(P_{\text{OK}})_{ii} = \|C^{-1}_{:,i}\|_2^2 - \|Q^\top C^{-1}_{:,i}\|_2^2.
 \end{equation}
-where $(P_{\text{OK}})_{ii} = \|C^{-1}_{:,i}\|_2^2 - \|Q^\top C^{-1}_{:,i}\|_2^2$ and $\sigma_y$ is the target standard deviation. Alongside CVLOO RMSE and CVLOO negative log predictive density (NLPD), each candidate kernel with $p$ fitted parameters is scored on the training set via the Bayesian Information Criterion:
+Note that in SMT~2.x, \texttt{optimal\_par["sigma2"]} already incorporates $\sigma_y^2$, whereas \texttt{optimal\_rlf\_value} reports an unhalved base-10 reduced criterion $-(n - p_{\text{trend}})\log_{10}(\hat{\sigma}_{\text{norm}}^2) - \log_{10}|R|$. To avoid scale or factor-of-two discrepancies in model selection, we compute the exact raw-scale Gaussian profile log marginal likelihood directly from $C$, $\gamma$, and $\sigma_y$ using the MLE variance $\hat{\sigma}^2_{\text{MLE}} = \sigma_y^2 \|C^\top \gamma\|_2^2 / n$:
+\begin{equation}
+\label{eq:logml_smt}
+\ln \hat{p}(y \mid X, \hat{\theta}, \hat{w}, T) = -\frac{1}{2}\left(n \ln(2\pi) + n \ln \hat{\sigma}^2_{\text{MLE}} + 2 \sum_{i=1}^n \ln C_{ii} + n\right),
+\end{equation}
+from which the Bayesian Information Criterion follows for a kernel tree $T$ with $p$ free parameters:
 \begin{equation}
 \label{eq:bic}
 \mathrm{BIC}(T) = -2 \ln \hat{p}(y \mid X, \hat{\theta}, \hat{w}, T) + p \ln n.
 \end{equation}
-When a logarithmic target transform $z = \ln y$ is used (as on multiplicative airline traffic), the Jacobian term $-\sum_{i=1}^n \ln y_i$ is added to the log marginal likelihood so models remain comparable on the original scale.
+When modeling positive multiplicative series in log-space ($z_i = \ln y_i$, as on airline traffic), we add the change-of-variables Jacobian $-\sum_{i=1}^n z_i$ to \eqnref{eq:logml_smt}, report the log-normal median $\hat{y} = \exp(\mu)$ and exact 95\% predictive interval $[\exp(\mu - 1.96 s), \exp(\mu + 1.96 s)]$, and evaluate test calibration via the exact log-normal NLPD, $\frac{1}{n_{\text{te}}}\sum_i [\tfrac{1}{2}\ln(2\pi s_i^2) + \ln y_i + (\ln y_i - \mu_i)^2 / (2 s_i^2)]$. For zero-mean scikit-learn GPs, \eqnref{eq:cvloo} reduces to the standard identity $e_i^{\text{LOO}} = \sigma_y \alpha_i / (K^{-1})_{ii}$~\cite{rasmussen2006gpml}. Automated unit tests in \texttt{tests/test\_math.py} verify \eqnref{eq:cvloo} and \eqnref{eq:logml_smt} against brute-force leave-one-out refits and direct multivariate normal densities to $< 10^{-11}$.
 
-\subsection{Weighted Kernel Trees, Spectral Mixtures, and Non-Stationary Envelopes}
+\subsection{Identifiable Weighted Trees, Spectral Mixtures, and Changepoints}
+\label{sec:kernels}
 
-Sums and products of positive semi-definite (PSD) kernels preserve positive semi-definiteness~\cite{rasmussen2006gpml,roustant2020group}. Following a structured tree representation bounded in width $W_{\max}$ and multiplicative depth $D_{\max}$ (rather than an explicit $L_0$ sparsity penalty), each candidate covariance function is written as a convex-weighted sum of $M \le W_{\max}$ product branches:
+Sums and products of positive semi-definite (PSD) kernels preserve positive semi-definiteness~\cite{rasmussen2006gpml,roustant2020group}. Rather than imposing an explicit $L_0$ sparsity penalty, we bound candidate complexity structurally via maximum additive width $W_{\max}$ and maximum multiplicative depth $D_{\max}$. Each additive tree takes the identifiable convex-weighted form:
 \begin{equation}
 \label{eq:weighted_tree}
-K_T(d) = \frac{\sum_{j=1}^{M} w_j \prod_{\ell=1}^{D_j} K_{j,\ell}(d)}{\sum_{j=1}^{M} w_j},
-\qquad w_j > 0,\quad 1 \le D_j \le D_{\max}.
+K_T(d) = \frac{B_1(d) + \sum_{j=2}^{M} w_j B_j(d)}{1 + \sum_{j=2}^{M} w_j},
+\qquad B_j(d) = \prod_{\ell=1}^{D_j} K_{j,\ell}(d),
+\qquad w_j > 0,\quad 1 \le M \le W_{\max},\quad 1 \le D_j \le D_{\max}.
 \end{equation}
-In our SMT implementation (\texttt{WeightedSum}), the positive branch weights $w = (w_1, \dots, w_M)$ and all elementary leaf hyperparameters $\theta = (\theta_{j,\ell})$ are concatenated into a single parameter vector optimized jointly by SMT's inner COBYLA multi-start solver. Normalizing by $\sum_j w_j$ ensures $K_T(0) = 1$, preserving valid correlation scaling inside SMT \texttt{KRG} while allowing each additive branch to learn its own relative variance share.
+Fixing $w_1 = 1$ eliminates the scale-invariance redundancy of optimizing all $M$ unnormalized weights simultaneously, removing a flat direction for SMT's derivative-free COBYLA optimizer and ensuring BIC counts the exact $M - 1$ free branch-weight parameters while maintaining $K_T(0) = 1$.
 
-Our SMT leaf grammar combines standard kernels (\texttt{SE}, \texttt{M32}, \texttt{M52}, periodic \texttt{PER} via \texttt{SquarSinExp}) with two new native SMT subclasses:
+Our SMT leaf vocabulary combines \texttt{SE}, \texttt{M32}, \texttt{M52}, and periodic \texttt{PER} (\texttt{SquarSinExp}) with two native SMT subclasses:
 \begin{itemize}
-    \item \textbf{Rational Quadratic (\texttt{RQ}):} $K_{\text{RQ}}(d) = \bigl(1 + \|d\|_2^2 / (2 \alpha \ell^2)\bigr)^{-\alpha}$, modeling multi-scale irregularities.
-    \item \textbf{Spectral Mixture (\texttt{SM})~\cite{wilson2013sm}:} By Bochner's theorem, any stationary spectral density can be approximated by a Gaussian mixture in frequency space:
+    \item \textbf{Rational Quadratic (\texttt{RQ}):} $K_{\text{RQ}}(d) = \bigl(1 + \|d\|_2^2 / (2\alpha\ell^2)\bigr)^{-\alpha}$ for multi-scale irregularities.
+    \item \textbf{Spectral Mixture (\texttt{SM})~\cite{wilson2013sm}:} For $d$-dimensional lags, Bochner's theorem yields the normalized PSD tensor-product mixture
     \begin{equation}
     \label{eq:sm_kernel}
-    K_{\text{SM}}(d) = \frac{\sum_{q=1}^{Q} w_q \exp(-2\pi^2 \|d\|_2^2 v_q) \cos(2\pi \mu_q d)}{\sum_{q=1}^{Q} w_q},
+    K_{\text{SM}}(d) = \frac{\sum_{q=1}^{Q} w_q \prod_{p=1}^{D} \exp(-2\pi^2 d_p^2 v_{q,p}) \cos(2\pi d_p \mu_{q,p})}{\sum_{q=1}^{Q} w_q},
     \end{equation}
     with frequencies $\mu_q$ initialized automatically from the top-$k$ peaks of the detrended Fast Fourier Transform (FFT) periodogram.
 \end{itemize}
-Because SMT correlation kernels operate strictly on pairwise lags $d = x - x'$, capturing exponential amplitude growth or aeroelastic damping ($y(t) \sim e^{\pm \lambda t}\sin(\omega t)$) requires a non-stationary prior. For non-stationary flutter benchmarks, our framework pairs the same weighted-tree search with a scikit-learn backend featuring analytic-gradient exponential envelope leaves:
-\begin{equation}
-\label{eq:exp_env}
-K_{\text{EXP}}^{\pm}(t, t') = \exp\!\bigl(\pm \lambda (t + t')\bigr), \qquad \lambda > 0,
-\end{equation}
-denoted \texttt{EXPD} (decay, $-$) and \texttt{EXPG} (growth, $+$). Multiplying $K_{\text{EXP}}^{\pm}$ by a periodic kernel produces an exact GP prior over damped or divergent aeroelastic oscillations. Crucially, for non-stationary envelopes we disable mean-centering (\texttt{normalize\_y=False}) so damped transients decay toward the physical zero equilibrium rather than the sample mean of the initial gust peak, while correcting the log-likelihood scale of normalized stationary candidates so BIC stays directly comparable across all leaves.
 
-\subsection{Quality-Diversity MAP-Elites Search}
-
-Rather than committing greedily to a single trajectory in kernel space, Algorithm~\ref{alg:mapelites} maintains a 2D MAP-Elites archive~\cite{mouret2015mapelites} indexed by two interpretable behavioral descriptors:
+Because SMT correlation kernels operate strictly on pairwise lags $d = x - x'$, capturing non-stationary amplitude decay/growth or abrupt aerodynamic regime changes requires non-stationary priors. We pair the same symbolic grammar with a scikit-learn backend providing three analytic-gradient building blocks (each verified to $<10^{-8}$ against central finite differences):
 \begin{enumerate}
-    \item \textbf{Structural complexity:} total leaf count $L(T) = \sum_{j=1}^M D_j \in \{1, \dots, W_{\max} D_{\max}\}$.
-    \item \textbf{Regularity niche:} four physical classes based on leaf types: \emph{rough} (\texttt{M32}/\texttt{RQ}), \emph{smooth} (\texttt{SE}/\texttt{M52}/\texttt{LIN}), \emph{periodic} (\texttt{PER}/\texttt{SM}), and \emph{non-stationary} (\texttt{EXPD}/\texttt{EXPG}).
+    \item \textbf{Exponential Envelopes (\texttt{EXPD}/\texttt{EXPG}):} $K_{\text{EXP}}^{\pm}(t, t') = \exp\bigl(\pm \lambda(t + t')\bigr)$, $\lambda > 0$. Multiplying by \texttt{PER} defines an exact GP prior over damped ($-$) or divergent ($+$) aeroelastic flutter. For non-stationary trees we disable target mean-centering (\texttt{normalize\_y=False}) so damped transients decay toward physical zero equilibrium rather than the initial gust mean, while adjusting the log-ML of normalized stationary models by $-n\ln \sigma_y$ so BIC stays comparable across all leaves.
+    \item \textbf{Sigmoidal Changepoints (\texttt{CP})~\cite{lloyd2014abcd}:} For two ordered regime branches $B_1, B_2$,
+    \begin{equation}
+    \label{eq:cp}
+    K_{\text{CP}}(t, t') = \bigl(1 - \sigma(t)\bigr) B_1(t, t') \bigl(1 - \sigma(t')\bigr) + \sigma(t) B_2(t, t') \sigma(t'),
+    \qquad \sigma(t) = \frac{1}{1 + \exp\bigl(-s(t - t_0)\bigr)},
+    \end{equation}
+    where transition time $t_0$ and steepness $s$ are optimized jointly with inner kernel parameters via L-BFGS-B. This allows a single GP to switch smoothly from a forced gust loading kernel to a free damped aeroelastic ringdown kernel.
+    \item \textbf{Dimensional ANOVA Wrappers (\texttt{DimKernel}):} Wrapping any 1D base kernel onto coordinate $p \in \{1, \dots, d\}$ enables separable and changepoint spatio-temporal surrogates such as $K_{\text{CP}}(t, t') \cdot K_{\text{SE}}(z, z')$ across time $t$ and wing span $z$.
 \end{enumerate}
-Within each cell $(L, c)$, the elite minimizing training BIC is retained while logging exact analytical CVLOO RMSE and NLPD. Structure-preserving mutations (leaf swap, branch addition/pruning within $W_{\max}$, factor multiplication/removal within $D_{\max}$) and branch-level crossover continuously illuminate the trade-off between simplicity, smoothness, marginal likelihood, and cross-validation accuracy.
+
+\subsection{Unbiased MAP-Elites Search, Simplification, and Cross-Niche Recombination}
+\label{sec:mapelites}
+
+To avoid genotype bloat and prevent expert-seed bias, we introduce two key safeguards into the outer symbolic loop (Algorithm~\ref{alg:mapelites}):
+\begin{itemize}
+    \item \textbf{Algebraic tree simplification (\texttt{simplify\_tree}):} Before evaluation, redundant idempotent products (\texttt{SE*SE}, \texttt{EXPD*EXPD}, \texttt{EXPG*EXPG}, duplicate \texttt{PER}), opposing envelopes (\texttt{EXPD*EXPG}), degenerate changepoints $\texttt{CP}(B \to B)$, and duplicate additive branches ($w_1 B + w_2 B$) are collapsed into canonical minimal trees.
+    \item \textbf{Elementary depth-1 initialization:} All search methods start strictly from single elementary leaves (depth 1, width 1: \texttt{SE}, \texttt{M32}, \texttt{RQ}, \texttt{PER} at top-2 FFT frequencies, etc.) with \emph{zero pre-assembled composite winners}. Every composite structure (\texttt{PER*SE}, \texttt{EXPD*PER}, \texttt{CP}) must be discovered genuinely by search.
+\end{itemize}
 
 \begin{algorithm}[tb]
-\caption{Bilevel MAP-Elites Weighted-Tree Kernel Cooking}
+\caption{Elementary-Seeded Bilevel MAP-Elites Weighted-Tree Kernel Cooking}
 \label{alg:mapelites}
 \small
 \begin{algorithmic}[1]
-\Require Training set $(X, y)$, bounds $(W_{\max}, D_{\max})$, evaluation budget $B$, leaf vocabulary $\mathcal{V}$
-\State Extract dominant angular frequencies $\{\omega_1, \dots, \omega_k\}$ from the detrended FFT periodogram
-\State Initialize archive $\mathcal{A} \gets \emptyset$ and diverse seed trees $\mathcal{T}_0$ (rough, smooth, periodic, non-stationary)
+\Require Training set $(X, y)$, bounds $(W_{\max}, D_{\max})$, budget $B$, leaf vocabulary $\mathcal{V}$, changepoint flag
+\State Extract top-$k$ dominant angular frequencies $\{\omega_1, \dots, \omega_k\}$ from the detrended FFT periodogram
+\State Initialize archive $\mathcal{A} \gets \emptyset$ and elementary depth-1 leaf seeds $\mathcal{T}_0$ (no composite seeds)
 \For{each evaluation $b = 1, \dots, B$}
     \If{$b \le |\mathcal{T}_0|$}
-        \State Select seed tree $T \gets \mathcal{T}_0[b]$
+        \State $T \gets \mathcal{T}_0[b]$
     \Else
-        \State Sample parent elite(s) from $\mathcal{A}$; apply bounded branch crossover or leaf/branch mutation to get $T$
+        \State Sample parent elite(s) from $\mathcal{A}$; apply bounded mutation or additive/multiplicative/CP crossover
+        \State $T \gets \mathrm{simplify\_tree}(T)$ (skip if canonical string already evaluated)
     \EndIf
-    \State \textbf{Inner problem:} Fit $(w^*, \theta^*)$ by multi-start MLE; compute $\mathrm{BIC}(T)$ (\eqnref{eq:bic}) and exact $\mathrm{CVLOO}(T)$ (\eqnref{eq:cvloo})
-    \State Map $T$ to niche $(L(T), \text{smoothness}(T))$; update $\mathcal{A}[L, c] \gets T$ if empty or $\mathrm{BIC}(T)$ improves
+    \State \textbf{Inner MLE:} Fit $(w^*, \theta^*)$; compute exact $\mathrm{BIC}(T)$ (\eqnref{eq:bic}) and exact $\mathrm{CVLOO}(T)$ (\eqnref{eq:cvloo})
+    \State Map $T$ to niche $(L(T), \text{smoothness}(T))$; replace $\mathcal{A}[L, c]$ if empty or $\mathrm{BIC}(T)$ improves
 \EndFor
-\State \Return Archive $\mathcal{A}$, best-BIC elite $T_{\text{BIC}}^*$, and best-CVLOO elite $T_{\text{LOO}}^*$
+\State \Return Archive $\mathcal{A}$, BIC--CVLOO Pareto front $\mathcal{P}(\mathcal{A})$, best-BIC elite $T_{\text{BIC}}^*$, best-CVLOO elite $T_{\text{LOO}}^*$
 \end{algorithmic}
 \end{algorithm}
 
+The 2D MAP-Elites archive indexes elites by leaf count $L(T) \in \{1, \dots, W_{\max} D_{\max}\}$ and regularity niche (\emph{rough}, \emph{smooth}, \emph{periodic}, \emph{non-stationary}), retaining the best-BIC elite per cell while logging exact CVLOO to extract the non-dominated BIC--CVLOO Pareto front $\mathcal{P}(\mathcal{A})$. Crucially, alongside standard additive branch crossover (pooling branches $B_a + B_b$), we evaluate \textbf{cross-niche multiplicative recombination} ($B_a \times B_b$ whenever $|B_a| + |B_b| \le D_{\max}$), which directly pairs complementary elites residing in distinct behavioral niches (such as \texttt{EXPD} in \emph{non-stationary} and \texttt{PER} in \emph{periodic}).
+
+\subsection{Additive Posterior Decomposition and Progressive SR-BO}
+\label{sec:decomp_bo}
+
+Following Rasmussen's interpretable GP decomposition paradigm~\cite{rasmussen2024climate}, any fitted additive tree $K = \sum_{j=1}^M K_j$ (or changepoint kernel $K = K_{\text{pre}} + K_{\text{post}}$) admits a closed-form posterior decomposition into physical latent components at arbitrary query locations $X_*$:
+\begin{equation}
+\label{eq:decomp}
+\mu_j(X_*) = K_j(X_*, X)\,\alpha, \qquad
+\mathrm{Var}_j(X_*) = \mathrm{diag}\!\Bigl(K_j(X_*, X_*) - K_j(X_*, X) K^{-1} K_j(X, X_*)\Bigr),
+\end{equation}
+where $\alpha$ denotes the GP dual weights (and $m(X_*) + \sum_j \mu_j(X_*) = \mu_{\text{total}}(X_*)$ holds to machine precision, verified $<10^{-10}$ across all experiments).
+
+Finally, to couple kernel cooking with Bayesian optimization~\cite{jones1998ego} without overfitting sparse initial designs, we implement \textbf{Progressive SR-BO} (\texttt{src/sr\_bo/bo.py}): inside an Expected Improvement (EI) loop, the structural bounds expand with sample size $n$ ($W_{\max}=D_{\max}=1$ for $n < 11$; $W_{\max}=D_{\max}=2$ for $11 \le n < 17$; $W_{\max}=3, D_{\max}=2$ for $n \ge 17$), re-cooking the kernel via elementary-seeded MAP-Elites every four BO iterations.
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Benchmarks and Experimental Results}
+\section{Experimental Validation}
 \label{sec:results}
 
-\subsection{Benchmark Suite and Evaluation Metrics}
+\subsection{Cross-Domain 1D Forecasting and Aeroelastic Extrapolation}
+\label{sec:bench_1d}
 
-We evaluate the framework across six forecasting and extrapolation problems packaged offline in \texttt{SR\_BO/data/}:
-\begin{itemize}
-    \item \textbf{Mauna Loa CO$_2$ (1958--2002):} 521 monthly atmospheric CO$_2$ measurements~\cite{keeling1978maunaloa,rasmussen2006gpml}; trained on the first 80\% (416 months), forecasting 105 months ahead (quadratic trend, SMT backend).
-    \item \textbf{Airline Passenger Traffic (1949--1960, TSDL):} 144 monthly totals from Box--Jenkins / TSDL~\cite{box2015time,yang2020tsdl}; trained on 96 months, forecasting 48 months in log-space (linear trend, SMT backend).
-    \item \textbf{Analytical Damped \& Growing Aeroelastic Flutter:} 40 noisy training points on $t \in [0, 5]$ extrapolating to $t \in [5.15, 8]$ for decaying flutter $y(t) = e^{-0.35 t}\sin(2\pi t) + \varepsilon$ ($\sigma_\varepsilon = 0.02$) and divergent flutter $y(t) = e^{+0.40 t}\sin(2\pi t) + \varepsilon$ ($\sigma_\varepsilon = 0.10$, non-stationary \texttt{sklearn} backend).
-    \item \textbf{Real HALE Wing Gust Dynamics:} Vertical wing-tip displacement (\texttt{node 8}, channel 10) from the High-Altitude Long-Endurance aeroelastic gust dataset~\cite{colombo2023hale} (\texttt{HALE\_50\_2st2m\_unitloads\_tr.pickle}, Episode~0), evaluated both on the full gust transient (SMT backend) and on the post-gust damped ringdown phase (steps 230--523, \texttt{sklearn} backend).
-\end{itemize}
-Every model is evaluated on held-out extrapolation RMSE, MAE, empirical 95\% prediction interval coverage ($\mathrm{cov}_{95}$), and the strictly proper 95\% Interval Score ($\mathrm{IS}_{95}$, lower is better)~\cite{gneiting2007strictly}. We compare \emph{Plain GP} (single SE kernel), \emph{Hand-Cooked GP} (expert recipes from~\cite{rasmussen2006gpml,gonel2025aerobest}), standalone \emph{SMT Spectral Mixture} ($Q=2$), and \emph{MAP-Elites} ($W_{\max}=3, D_{\max}=2$, budget 14--18 evaluations, seed 42).
-
-\subsection{Quantitative Comparison}
-
-\tabref{tab:results} summarizes performance across all six benchmarks, and \figref{fig:co2_traffic}--\figref{fig:hale} display the resulting extrapolations and 95\% uncertainty bands.
+We evaluate our framework across eight offline benchmarks packaged in \texttt{SR\_BO/data/}, scoring held-out extrapolation by RMSE, MAE, empirical 95\% coverage ($\mathrm{cov}_{95}$), and the strictly proper 95\% Interval Score ($\mathrm{IS}_{95}$, lower is better)~\cite{gneiting2007strictly}: (1--2)~\textbf{Mauna Loa CO$_2$} (1958--2002, 416 train / 105 test)~\cite{keeling1978maunaloa,rasmussen2006gpml} tested both with a quadratic SMT trend (as in AeroBest 2025~\cite{gonel2025aerobest}) and under a zero-trend prior (\texttt{sklearn}, Rasmussen \& Williams~\S5.4.3, where the kernel itself must learn the secular trend); (3)~\textbf{Airline Passenger Traffic} (1949--1960, 96 train / 48 test, log-space SMT with exact log-normal NLPD)~\cite{box2015time,yang2020tsdl}; (4)~\textbf{Cardinal Sine \texttt{sinc}(x)} (41 train / 200 test, AeroBest 2025 Eq.~19); (5--6)~\textbf{Analytical Damped \& Growing Flutter} ($e^{-0.35t}\sin 2\pi t$ and $e^{+0.40t}\sin 2\pi t$, 40 train on $[0,5]$, 20 test on $[5.15,8]$); and (7--8)~\textbf{Real HALE Wing Gust Dynamics}~\cite{colombo2023hale} (wing-tip vertical displacement \texttt{node 8}, Episode~0), evaluated both on the post-gust damped ringdown (steps 230--523, 47 train / 153 test) and on the full gust transient (85 train / 92 test, changepoints enabled).
 
 \begin{table}[tbp]
 \centering
-\caption{Extrapolation results across the six benchmarks (reproduced via \texttt{experiments/run\_benchmark.py}). Bold denotes the best value per benchmark for Test RMSE, $\mathrm{IS}_{95}$, and exact analytical CVLOO RMSE. Where best-BIC and best-CVLOO select the same MAP-Elites tree, a single row is shown.}
+\caption{Verified extrapolation results across the eight 1D benchmarks (\texttt{experiments/run\_benchmark.py}, elementary depth-1 seeds only, budgets $B=20$ for SMT and $B=28$ for \texttt{sklearn}, $B=18$ for zero-trend Mauna Loa). Bold marks the best value per case for Test RMSE, $\mathrm{IS}_{95}$, and exact analytical CVLOO RMSE.}
 \label{tab:results}
 \footnotesize
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{llccccccc}
+\begin{tabular}{llcccccccc}
 \toprule
-\textbf{Benchmark} & \textbf{Method} & \textbf{Backend} & \textbf{Test RMSE} & \textbf{Test MAE} & $\mathbf{cov_{95}}$ & $\mathbf{IS_{95}}$ & \textbf{CVLOO} & \textbf{Kernel Structure} \\
+\textbf{Benchmark} & \textbf{Method} & \textbf{Backend} & \textbf{Test RMSE} & \textbf{Test MAE} & $\mathbf{cov_{95}}$ & $\mathbf{IS_{95}}$ & \textbf{BIC} & \textbf{CVLOO} & \textbf{Kernel Structure} \\
 \midrule
-\multirow{5}{*}{\textbf{Mauna Loa CO$_2$}}
- & Plain GP & smt & 10.357 & 8.761 & 1.00 & 30.37 & 0.462 & \texttt{w1*SE} \\
- & Hand-Cooked GP & smt & 0.656 & 0.519 & 1.00 & 11.16 & 0.262 & \texttt{w1*PER*SE + w2*RQ + w3*SE} \\
- & Spectral Mixture ($Q{=}2$) & smt & 3.858 & 3.151 & 0.80 & 18.81 & 0.291 & \texttt{SpectralMixture(Q=2)} \\
- & \textbf{MAP-Elites (best BIC)} & smt & \textbf{0.572} & \textbf{0.430} & 1.00 & \textbf{4.97} & 0.256 & \texttt{w1*PER[P=1.00]*SE} \\
- & MAP-Elites (best CVLOO) & smt & 0.751 & 0.606 & 1.00 & 10.68 & \textbf{0.254} & \texttt{w1*PER[P=1.00] + w2*SE} \\
+\multirow{4}{*}{\textbf{Mauna Loa CO$_2$} (quad.)}
+ & Plain GP & smt & 10.357 & 8.761 & 1.00 & 30.37 & 1347.5 & 0.462 & \texttt{w1*SE} \\
+ & \textbf{Hand-Cooked GP} & smt & \textbf{0.681} & \textbf{0.536} & 1.00 & \textbf{11.09} & \textbf{408.1} & \textbf{0.262} & \texttt{w1*PER*SE + w2*RQ + w3*SE} \\
+ & Spectral Mixture ($Q{=}2$) & smt & 3.857 & 3.150 & 0.80 & 19.00 & 872.5 & 0.291 & \texttt{SpectralMixture(Q=2)} \\
+ & MAP-Elites ($B{=}20$, elem.) & smt & 3.847 & 3.159 & 0.61 & 32.44 & 791.3 & 0.286 & \texttt{w1*SE + w2*SM[P=0.50]} \\
 \midrule
-\multirow{4}{*}{\textbf{Airline Traffic}}
- & Plain GP & smt & 196.94 & 173.31 & 0.79 & 812.4 & 0.068 & \texttt{w1*SE} \\
- & Hand-Cooked GP & smt & 56.73 & 46.03 & 1.00 & \textbf{318.9} & 0.038 & \texttt{w1*M32 + w2*PER*SE} \\
- & Spectral Mixture ($Q{=}2$) & smt & 78.45 & 63.62 & 0.75 & 476.2 & 0.057 & \texttt{SpectralMixture(Q=2)} \\
- & \textbf{MAP-Elites (BIC \& CVLOO)} & smt & \textbf{48.06} & \textbf{40.42} & 1.00 & 337.3 & \textbf{0.031} & \texttt{w1*PER[P=1.00] + w2*SE} \\
+\multirow{3}{*}{\textbf{Mauna Loa} (zero-trend)}
+ & \textbf{Plain GP} & sklearn & \textbf{2.403} & \textbf{2.026} & 0.95 & \textbf{9.33} & 1829.3 & 2.061 & \texttt{w1*SE} \\
+ & Hand-Cooked GP & sklearn & 3.986 & 3.182 & 0.36 & 50.57 & \textbf{276.4} & \textbf{0.245} & \texttt{w1*PER*SE + w2*RQ + w3*SE} \\
+ & MAP-Elites ($B{=}18$, elem.) & sklearn & 14.582 & 12.589 & 0.10 & 229.32 & 369.7 & 0.270 & \texttt{w1*PER[P=0.50]*RQ} \\
+\midrule
+\multirow{5}{*}{\textbf{Airline Traffic} (TSDL)}
+ & Plain GP & smt & 196.94 & 173.31 & 0.79 & 812.4 & 876.5 & 0.0683 & \texttt{w1*SE} \\
+ & \textbf{Hand-Cooked GP} & smt & \textbf{56.07} & \textbf{45.52} & 1.00 & 311.9 & 785.1 & 0.0378 & \texttt{w1*M32 + w2*PER*SE} \\
+ & Spectral Mixture ($Q{=}2$) & smt & 78.45 & 63.63 & 0.75 & 475.4 & 861.4 & 0.0572 & \texttt{SpectralMixture(Q=2)} \\
+ & MAP-Elites (best BIC) & smt & 61.34 & 49.64 & 1.00 & \textbf{261.9} & \textbf{776.0} & 0.0379 & \texttt{w1*PER[P=1.00]*SE} \\
+ & MAP-Elites (best CVLOO) & smt & 57.69 & 46.72 & 1.00 & 326.6 & 787.4 & \textbf{0.0376} & \texttt{w1*PER[P=1.00]*SE + w2*SE} \\
+\midrule
+\multirow{4}{*}{\textbf{Cardinal Sine \texttt{sinc}}}
+ & Plain GP & smt & 0.0243 & 0.0150 & 1.00 & 0.319 & -14.9 & 0.1112 & \texttt{w1*SE} \\
+ & Hand-Cooked GP & smt & 0.0001 & 0.0000 & 1.00 & 0.002 & -114.5 & 0.0029 & \texttt{w1*PER[P=2.00]*SE} \\
+ & \textbf{Spectral Mixture ($Q{=}2$)} & smt & \textbf{0.0000} & \textbf{0.0000} & 1.00 & \textbf{0.000} & \textbf{-327.2} & \textbf{0.0001} & \texttt{SpectralMixture(Q=2)} \\
+ & \textbf{MAP-Elites (BIC \& LOO)} & smt & \textbf{0.0000} & \textbf{0.0000} & 1.00 & \textbf{0.000} & -269.3 & \textbf{0.0001} & \texttt{w1*RQ*SM[P=2.93]} \\
 \midrule
 \multirow{3}{*}{\textbf{Damped Flutter}}
- & Plain GP & sklearn & 0.0838 & 0.0672 & 1.00 & 3.736 & 0.0305 & \texttt{w1*SE} \\
- & Hand-Cooked GP & sklearn & \textbf{0.0047} & \textbf{0.0042} & 1.00 & \textbf{0.077} & \textbf{0.0201} & \texttt{w1*EXPD*PER[P=1.00]} \\
- & \textbf{MAP-Elites (BIC \& CVLOO)} & sklearn & \textbf{0.0047} & \textbf{0.0042} & 1.00 & \textbf{0.077} & \textbf{0.0201} & \texttt{w1*EXPD*PER[P=1.03]} \\
+ & Plain GP & sklearn & 0.0838 & 0.0672 & 1.00 & 3.736 & -51.0 & 0.0305 & \texttt{w1*SE} \\
+ & \textbf{Hand-Cooked GP} & sklearn & \textbf{0.0047} & \textbf{0.0042} & 1.00 & \textbf{0.077} & \textbf{-148.9} & \textbf{0.0201} & \texttt{w1*EXPD*PER[P=1.00]} \\
+ & \textbf{MAP-Elites (BIC \& LOO)} & sklearn & \textbf{0.0047} & \textbf{0.0042} & 1.00 & \textbf{0.077} & \textbf{-148.9} & \textbf{0.0201} & \texttt{w1*EXPD*PER[P=1.03]} \\
 \midrule
-\multirow{3}{*}{\textbf{Growing Flutter}}
- & Plain GP & sklearn & 11.125 & 9.358 & 0.65 & 83.32 & 0.1496 & \texttt{w1*SE} \\
- & \textbf{Hand-Cooked GP} & sklearn & \textbf{0.1275} & \textbf{0.1002} & 1.00 & \textbf{0.549} & \textbf{0.0870} & \texttt{w1*EXPG*PER[P=1.00]} \\
- & MAP-Elites (BIC \& CVLOO) & sklearn & 0.4610 & 0.3640 & 0.75 & 2.877 & 0.1031 & \texttt{w1*EXPG*PER[P=1.03]} \\
+\multirow{4}{*}{\textbf{Growing Flutter}}
+ & Plain GP & sklearn & 11.125 & 9.358 & 0.65 & 83.32 & 78.2 & 0.1496 & \texttt{w1*SE} \\
+ & \textbf{Hand-Cooked GP} & sklearn & \textbf{0.1274} & \textbf{0.1000} & 1.00 & \textbf{0.549} & \textbf{-31.4} & \textbf{0.0870} & \texttt{w1*EXPG*PER[P=1.00]} \\
+ & MAP-Elites (best BIC) & sklearn & 4.6468 & 3.2235 & 0.65 & 38.62 & 60.1 & 0.1393 & \texttt{w1*PER[P=0.85]*RQ} \\
+ & MAP-Elites (best CVLOO) & sklearn & 11.065 & 9.2740 & 1.00 & 57.46 & 88.7 & 0.1379 & \texttt{w1*EXPG + w2*EXPG*RQ + w3*RQ} \\
 \midrule
-\multirow{3}{*}{\textbf{HALE Ringdown}}
- & Plain GP & sklearn & 0.4679 & 0.4132 & 1.00 & \textbf{2.818} & 0.0035 & \texttt{w1*SE} \\
- & \textbf{Hand-Cooked GP} & sklearn & \textbf{0.1723} & \textbf{0.1362} & 0.03 & 5.217 & 0.0033 & \texttt{w1*EXPD*PER[P=0.90]} \\
- & MAP-Elites (BIC \& CVLOO) & sklearn & 0.5099 & 0.4791 & 1.00 & 2.935 & \textbf{0.0011} & \texttt{w1*PER[P=0.70] + w2*SE} \\
+\multirow{4}{*}{\textbf{HALE Ringdown}}
+ & Plain GP & sklearn & 0.4679 & 0.4132 & 1.00 & 2.818 & -256.8 & 0.0035 & \texttt{w1*SE} \\
+ & Hand-Cooked (2-mode) & sklearn & 0.1381 & 0.1101 & 0.05 & 3.782 & \textbf{-297.0} & \textbf{0.0010} & \texttt{w1*EXPD*PER[0.47]+w2*EXPD*PER[0.70]} \\
+ & MAP-Elites (best BIC) & sklearn & 0.4871 & 0.4526 & 1.00 & 3.009 & -293.0 & 0.0012 & \texttt{w1*M32*SE} \\
+ & \textbf{MAP-Elites (best CVLOO)} & sklearn & \textbf{0.0603} & \textbf{0.0488} & 1.00 & \textbf{2.769} & -289.1 & 0.0011 & \texttt{w1*EXPD + w2*M32*SE} \\
 \midrule
-\multirow{4}{*}{\textbf{HALE Full Gust}}
- & \textbf{Plain GP} & smt & \textbf{0.2882} & \textbf{0.2574} & 1.00 & \textbf{2.757} & 0.0260 & \texttt{w1*SE} \\
- & Hand-Cooked GP & smt & 0.4123 & 0.3829 & 1.00 & 4.756 & 0.0070 & \texttt{w1*M32 + w2*PER*SE} \\
- & Spectral Mixture ($Q{=}2$) & smt & 0.9293 & 0.7906 & 0.79 & 3.645 & 0.0060 & \texttt{SpectralMixture(Q=2)} \\
- & MAP-Elites (BIC \& CVLOO) & smt & 0.6720 & 0.6005 & 1.00 & 5.400 & \textbf{0.0045} & \texttt{w1*M52} \\
+\multirow{4}{*}{\textbf{HALE Full Gust Ep. 0}}
+ & Plain GP & sklearn & 0.2443 & 0.2233 & 1.00 & 2.835 & -346.4 & 0.0066 & \texttt{w1*SE} \\
+ & \textbf{Hand-Cooked CP} & sklearn & \textbf{0.1182} & \textbf{0.0938} & 0.24 & \textbf{1.795} & -389.2 & 0.0045 & \texttt{CP(SE -> EXPD*PER[P=1.70])} \\
+ & MAP-Elites (best BIC) & sklearn & 1.2607 & 0.9971 & 0.35 & 33.64 & \textbf{-428.7} & 0.0045 & \texttt{CP(RQ -> PER[P=1.70])} \\
+ & MAP-Elites (best CVLOO) & sklearn & 1.0960 & 0.9538 & 0.07 & 35.99 & -383.9 & \textbf{0.0039} & \texttt{w1*EXPG + w2*EXPG*SE + w3*PER} \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -228,34 +265,17 @@ Every model is evaluated on held-out extrapolation RMSE, MAE, empirical 95\% pre
 \centering
 \begin{subfigure}[b]{0.49\textwidth}
     \centering
-    \includegraphics[width=\textwidth]{figures/forecast_mauna_loa.png}
-    \caption{Mauna Loa CO$_2$ (SMT backend).}
-\end{subfigure}
-\hfill
-\begin{subfigure}[b]{0.49\textwidth}
-    \centering
     \includegraphics[width=\textwidth]{figures/forecast_traffic.png}
     \caption{Airline passenger traffic (TSDL, log-space SMT).}
 \end{subfigure}
-\caption{Automated MAP-Elites weighted-tree kernel cooking versus plain GP, hand-cooked recipes, and SMT Spectral Mixture on canonical time series.}
-\label{fig:co2_traffic}
-\end{figure}
-
-\begin{figure}[tbp]
-\centering
-\begin{subfigure}[b]{0.49\textwidth}
-    \centering
-    \includegraphics[width=\textwidth]{figures/forecast_damped_flutter_damped.png}
-    \caption{Analytical damped flutter $e^{-0.35 t}\sin(2\pi t)$.}
-\end{subfigure}
 \hfill
 \begin{subfigure}[b]{0.49\textwidth}
     \centering
-    \includegraphics[width=\textwidth]{figures/forecast_damped_flutter_growth.png}
-    \caption{Analytical growing flutter $e^{+0.40 t}\sin(2\pi t)$.}
+    \includegraphics[width=\textwidth]{figures/forecast_sinc.png}
+    \caption{Cardinal sine \texttt{sinc}(x) (SMT, AeroBest 2025).}
 \end{subfigure}
-\caption{Extrapolation on analytical aeroelastic flutter ($t \in [5.15, 8]$). On both damped and growing regimes, BIC and exact analytical CVLOO both recover the true non-stationary envelope (\texttt{EXPD*PER} and \texttt{EXPG*PER}), reducing test RMSE by 18$\times$ and 24$\times$ compared to a plain GP.}
-\label{fig:flutter}
+\caption{Elementary-seeded MAP-Elites discoveries on SMT benchmarks: on airline traffic, MAP-Elites discovers \texttt{PER*SE} with lowest BIC (776.0) and lowest $\mathrm{IS}_{95}$ (261.9); on \texttt{sinc}, both SMT Spectral Mixture and MAP-Elites (\texttt{RQ*SM}) achieve near-zero test RMSE.}
+\label{fig:smt_cases}
 \end{figure}
 
 \begin{figure}[tbp]
@@ -269,35 +289,184 @@ Every model is evaluated on held-out extrapolation RMSE, MAE, empirical 95\% pre
 \begin{subfigure}[b]{0.49\textwidth}
     \centering
     \includegraphics[width=\textwidth]{figures/forecast_hale_wingtip_ep0.png}
-    \caption{HALE full gust transient (Episode~0).}
+    \caption{HALE full gust transient (Episode~0, with \texttt{CP}).}
 \end{subfigure}
-\caption{Real aeroelastic HALE wing-tip gust response~\cite{colombo2023hale}. On post-gust ringdown, \texttt{EXPD*PER} captures damped decay toward zero equilibrium (2.7$\times$ lower RMSE than plain GP); on the full gust transient, switching between forced loading and free decay exceeds single-regime stationary kernels.}
-\label{fig:hale}
+\caption{Real HALE aeroelastic wing-tip trajectories~\cite{colombo2023hale}. (a)~Elementary-seeded MAP-Elites (best CVLOO) discovers \texttt{w1*EXPD + w2*M32*SE}, reducing RMSE by 7.8$\times$ over Plain GP with 100\% empirical coverage. (b)~On the full gust transient, physics-informed \texttt{CP(SE -> EXPD*PER)} halves Plain GP RMSE (0.118 vs.\ 0.244), whereas unconstrained BIC selects undamped \texttt{CP(RQ -> PER)}, illustrating why damping priors matter on short post-gust tails.}
+\label{fig:hale_1d}
 \end{figure}
 
-Three findings stand out from \tabref{tab:results} and \figref{fig:co2_traffic}--\figref{fig:hale}:
+Four concrete findings emerge from \tabref{tab:results} and \figref{fig:smt_cases}--\figref{fig:hale_1d}:
 \begin{enumerate}
-    \item \textbf{Weighted trees match or surpass expert recipes on seasonal series:} On Mauna Loa CO$_2$, MAP-Elites identifies \texttt{w1*PER[P=1.00]*SE} directly from the FFT-initialized SMT grammar, lowering test RMSE from 10.36 (plain GP) and 0.66 (hand-cooked) to \textbf{0.57}, while more than halving the Interval Score ($11.16 \to \mathbf{4.97}$). Interestingly, exact analytical CVLOO marginally favors the additive split \texttt{w1*PER[P=1.00] + w2*SE} (CVLOO $0.254$ vs.\ $0.256$, test RMSE $0.751$), illustrating how tracking both criteria inside the archive exposes distinct 2-leaf models within the periodic niche. On airline passenger traffic, jointly optimizing branch weights inside \texttt{w1*PER[P=1.00] + w2*SE} cuts RMSE from 196.9 (plain GP) and 56.7 (hand-cooked) to \textbf{48.1} with 100\% empirical coverage and the lowest exact CVLOO ($0.031$).
-    \item \textbf{Automated discovery of non-stationary flutter envelopes:} On both analytical flutter benchmarks (\figref{fig:flutter}), once equilibrium centering is disabled for non-stationary leaves, \emph{both} BIC and exact analytical CVLOO automatically recover the true physical structure (\texttt{EXPD*PER} and \texttt{EXPG*PER}). Extrapolation RMSE drops by $18\times$ on damped flutter ($0.0838 \to 0.0047$, matching the hand-cooked oracle to four decimals) and by $24\times$ on growing flutter ($11.12 \to 0.461$). The remaining gap between MAP-Elites ($0.461$) and the hand-cooked reference ($0.128$) on growing flutter stems from the slight FFT period offset on 40 points ($P=1.03$ vs.\ exact $P=1.00$), which accumulates phase shift under exponential amplification.
-    \item \textbf{Multi-regime aerospace transients motivate changepoint kernels:} On the post-gust HALE ringdown (\figref{fig:hale}a), the damped envelope \texttt{EXPD*PER} reduces extrapolation RMSE by $2.7\times$ relative to a plain GP ($0.468 \to 0.172$), yet both BIC and CVLOO on the short 47-point training segment prefer the smooth stationary tree \texttt{PER + SE} (CVLOO $0.0011$ vs.\ $0.0033$), and single-mode \texttt{EXPD*PER} under-covers ($\mathrm{cov}_{95} = 0.03$) because residual multi-mode wing vibrations are not modeled. On the full gust episode (\figref{fig:hale}b), where forced aerodynamic loading abruptly transitions into free aeroelastic decay, stationary kernels cannot separate the two regimes (MAP-Elites selects \texttt{M52} with lowest in-sample CVLOO $0.0045$, whereas plain \texttt{SE} yields lower long-horizon RMSE $0.288$). Both HALE results point directly to changepoint operators and multi-mode envelopes as our next extension.
+    \item \textbf{Genuine discovery from elementary seeds:} Starting solely from depth-1 leaves, MAP-Elites discovers \texttt{w1*PER[P=1.00]*SE} on airline traffic (lowest BIC 776.0 and lowest $\mathrm{IS}_{95}$ 261.9, outperforming Plain GP by $3.2\times$ in RMSE and matching Hand-Cooked GP within 3\% via best-CVLOO \texttt{PER*SE + SE}), discovers \texttt{w1*RQ*SM} on \texttt{sinc} (zero RMSE to four decimals), and recovers the exact physical envelope \texttt{w1*EXPD*PER[P=1.03]} on damped flutter ($18\times$ lower RMSE than Plain GP, matching the hand-cooked oracle to four decimals).
+    \item \textbf{Unexpected calibrated discovery on HALE ringdown:} On the real HALE post-gust ringdown (\figref{fig:hale_1d}a), a hand-crafted two-mode damped kernel lowers RMSE to 0.138 but severely under-covers ($\mathrm{cov}_{95} = 0.05$) because pure exponential variance shrinks faster than unmodeled higher-order structural modes in deterministic SHARPy data. Surprisingly, elementary-seeded MAP-Elites (best CVLOO) discovers \texttt{w1*EXPD + w2*M32*SE}, combining zero-equilibrium exponential decay with a smooth stationary residual branch: this cuts RMSE to \textbf{0.0603} ($7.8\times$ below Plain GP and $2.3\times$ below the hand-crafted two-mode recipe) while achieving \textbf{100\% empirical coverage} and the lowest Interval Score (\textbf{2.769}).
+    \item \textbf{Changepoints resolve the HALE full gust transient, while exposing BIC overfitting:} Adding \texttt{CP(SE -> EXPD*PER)} reduces HALE full-gust RMSE from 0.244 (Plain GP) to \textbf{0.118} and $\mathrm{IS}_{95}$ from 2.835 to \textbf{1.795}. MAP-Elites also autonomously discovers changepoint trees (\texttt{CP(RQ -> PER[P=1.70])}) with even lower training BIC ($-428.7$ vs.\ $-389.2$), yet omitting the damping factor causes undamped oscillations in extrapolation (\figref{fig:hale_1d}b) because only half a post-gust cycle lies inside the training split.
+    \item \textbf{Honest limits of tiny budgets and zero-trend extrapolation:} Removing composite seeds reveals that at tight budgets ($B=18$--$20$), uniform search does not reliably assemble 4-leaf recipes like \texttt{SE + PER*SE + RQ} on Mauna Loa (yielding 3.85 vs.\ 0.68 RMSE with quadratic trend, and 14.58 RMSE without a polynomial trend when the secular trend branch is omitted). Comparing quadratic vs.\ zero-trend Mauna Loa also clarifies that Plain GP's low zero-trend RMSE (2.40) is an artifact of an ultra-long length scale approximating a linear ramp while completely failing to model the seasonal cycle (CVLOO 2.06 vs.\ 0.24).
 \end{enumerate}
 
+\subsection{Multi-Seed Search Comparison and Multiplicative Epistasis Ablation}
+\label{sec:search_comp}
+
+To evaluate outer-loop search rigorously across stochastic seeds, we compare \textbf{Random Search}, \textbf{CKS-Greedy}~\cite{duvenaud2013cks}, and \textbf{MAP-Elites} over 5 independent seeds at equal budget ($B = 28$, elementary depth-1 seeds only) on four benchmarks (\tabref{tab:search_comp}, \figref{fig:convergence}).
+
+\begin{table}[tbp]
+\centering
+\caption{Five-seed head-to-head search comparison at equal budget ($B=28$, elementary depth-1 seeds only, \texttt{experiments/exp\_search\_comparison.py}). Values report median [IQR] across 5 seeds.}
+\label{tab:search_comp}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Benchmark} & \textbf{Search Engine} & \textbf{Best BIC (med [IQR])} & \textbf{Test RMSE (med [IQR])} & \textbf{QD Cells (med [IQR])} & \textbf{Top Discovered Tree} \\
+\midrule
+\multirow{3}{*}{\textbf{Airline Traffic}}
+ & Random-Search & \textbf{745.9} [12.9] & 53.73 [47.13] & \textbf{13.0} [2.0] & \texttt{w1*M32 + w2*PER[1.00]*PER[4.00]} \\
+ & CKS-Greedy & 747.1 [4.8] & \textbf{50.98} [72.86] & 9.0 [0.0] & \texttt{w1*LIN*RQ + w2*PER[1.00]} \\
+ & MAP-Elites (add-only) & 749.7 [15.0] & 85.67 [48.24] & 11.0 [2.0] & \texttt{w1*EXPG + w2*PER[1.00] + w3*RQ} \\
+\midrule
+\multirow{3}{*}{\textbf{Damped Flutter}}
+ & Random-Search & -93.5 [37.7] & \textbf{0.0090} [0.0707] & \textbf{13.0} [2.0] & \texttt{w1*EXPD + w2*EXPD*PER + w3*SE} \\
+ & CKS-Greedy & \textbf{-96.9} [0.0] & 0.0837 [0.0000] & 10.0 [0.0] & \texttt{w1*PER[0.85]*SE} (trapped 5/5) \\
+ & MAP-Elites (add-only) & -89.5 [5.4] & 0.0840 [0.0002] & 12.0 [1.0] & \texttt{w1*PER[0.85]*SE} \\
+\midrule
+\multirow{3}{*}{\textbf{Growing Flutter}}
+ & Random-Search & 58.2 [2.0] & \textbf{3.5067} [0.1509] & \textbf{13.0} [2.0] & \texttt{w1*EXPG*PER[0.85] + w2*RQ} \\
+ & CKS-Greedy & \textbf{56.2} [0.0] & 4.6795 [0.0000] & 10.0 [0.0] & \texttt{w1*PER[1.03]*SE} (trapped 5/5) \\
+ & MAP-Elites (add-only) & 62.5 [19.7] & 4.6797 [7.2714] & 12.0 [1.0] & \texttt{w1*PER[0.85]*SE} \\
+\midrule
+\multirow{3}{*}{\textbf{HALE Full Gust}}
+ & Random-Search & -397.6 [11.1] & \textbf{0.4923} [0.4729] & 11.0 [1.0] & \texttt{CP(SE -> LIN*PER[1.13])} \\
+ & CKS-Greedy & \textbf{-428.7} [0.0] & 1.2608 [0.0000] & 7.0 [0.0] & \texttt{CP(RQ -> PER[1.70])} \\
+ & MAP-Elites (add-only) & -401.5 [24.2] & 0.5685 [0.9942] & \textbf{13.0} [2.0] & \texttt{CP(RQ -> PER[0.85]*SE)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_search_convergence.png}
+\caption{Five-seed convergence curves (median and IQR, equal budget $B=28$, strictly elementary depth-1 seeds). Top: best training BIC vs.\ evaluations. Bottom: illuminated Quality-Diversity archive cells. Greedy CKS locks onto a single lineage (zero IQR, fewest filled cells), whereas MAP-Elites illuminates nearly twice as many niches on HALE (13 vs.\ 7).}
+\label{fig:convergence}
+\end{figure}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig_map_elites_archive.png}
+\caption{Illuminated 2D MAP-Elites archives on Damped Flutter (left) and HALE Full Gust (right). Stars (*) denote BIC--CVLOO Pareto elites. On Damped Flutter, the epistatic valley is directly visible: standalone \texttt{EXPD} (+44) and \texttt{PER} (+52) both score far worse than \texttt{SE} ($-51$), yet their product \texttt{EXPD*PER} reaches $-149$.}
+\label{fig:archive}
+\end{figure}
+
+\tabref{tab:search_comp} and \figref{fig:archive} expose a sharp mechanistic phenomenon: \textbf{multiplicative epistasis}. On Damped Flutter, standalone \texttt{EXPD} (BIC $+44$) and standalone \texttt{PER} (BIC $+52$) both score far worse than \texttt{SE} (BIC $-51$). Consequently, greedy CKS deterministically expands only \texttt{SE} $\to$ \texttt{PER*SE} (BIC $-96.9$, RMSE $0.0837$, IQR $0.00$), getting trapped on 5/5 seeds. Standard MAP-Elites preserves both \texttt{EXPD} and \texttt{PER} in separate behavioral niches (\figref{fig:archive}a), illuminating up to 13 niches vs.\ 7 for CKS on HALE, yet \emph{additive-only} branch crossover only recombines them into \texttt{EXPD + PER} rather than \texttt{EXPD*PER}.
+
+To test this hypothesis directly, \tabref{tab:crossover} compares additive-only MAP-Elites against \textbf{cross-niche multiplicative recombination} ($B_a \times B_b$) at the exact same budget ($B=28$, 5 seeds). Enabling multiplicative crossover across niches lifts exact \texttt{EXPD*PER} recovery on Damped Flutter from \textbf{1/5 to 5/5 (100\%)}, collapsing median test RMSE from \textbf{0.0838 to 0.0047 (IQR 0.0000)} and median BIC from $-82.1$ to $-149.0$. On Growing Flutter, median BIC and RMSE variance both improve (IQR $6.06 \to 0.03$), while exact recovery remains $1/5$ because \texttt{EXPD} and \texttt{EXPG} collide inside the single $(L=1, \text{non-stationary})$ archive cell, motivating multi-elite or separated growth/decay niches in future work.
+
+\begin{table}[tbp]
+\centering
+\caption{Ablation of cross-niche multiplicative recombination inside MAP-Elites (5 seeds, $B=28$, strictly elementary seeds, \texttt{experiments/exp\_crossover\_ablation.py}).}
+\label{tab:crossover}
+\footnotesize
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Benchmark} & \textbf{MAP-Elites Crossover} & \textbf{BIC (med [IQR])} & \textbf{Test RMSE (med [IQR])} & \textbf{Exact Recovery} \\
+\midrule
+\multirow{2}{*}{\textbf{Damped Flutter}}
+ & Additive-only ($B_a + B_b$) & -82.09 [20.45] & 0.0838 [0.0381] & 1 / 5 \\
+ & \textbf{Additive + Multiplicative ($B_a \times B_b$)} & \textbf{-148.95} [11.07] & \textbf{0.0047} [0.0000] & \textbf{5 / 5} \\
+\midrule
+\multirow{2}{*}{\textbf{Growing Flutter}}
+ & Additive-only ($B_a + B_b$) & 59.21 [17.95] & 5.7573 [6.0647] & 1 / 5 \\
+ & \textbf{Additive + Multiplicative ($B_a \times B_b$)} & \textbf{56.15} [1.04] & \textbf{4.6795} [0.0329] & 1 / 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Physical Posterior Decomposition and 2D Spatio-Temporal HALE ANOVA}
+\label{sec:decomp_2d}
+
+\figref{fig:decomp} illustrates the exact posterior component decomposition (\eqnref{eq:decomp}, reconstruction error $< 3.2\times 10^{-11}$) on zero-trend Mauna Loa CO$_2$ (separating the long-term secular rise, the annual seasonal cycle, and medium-term anomalies in the spirit of~\cite{rasmussen2024climate}) and on the HALE full gust transient (separating the pre-changepoint forced $1-\cos$ gust for $t < 2.96$ from the post-changepoint damped ringdown for $t > 2.96$).
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_decomposition.png}
+\caption{Exact posterior component decomposition (\eqnref{eq:decomp}, max reconstruction error $<10^{-10}$). Left: zero-trend Mauna Loa CO$_2$ decomposed into secular rise, annual cycle, and medium-term anomalies. Right: HALE Full Gust decomposed via the learned changepoint ($t_0 = 2.96$) into forced gust response and damped aeroelastic ringdown.}
+\label{fig:decomp}
+\end{figure}
+
+Extending beyond 1D time series, we evaluate a \textbf{joint 2D spatio-temporal HALE wing surrogate} $y(t, z)$ predicting vertical displacement across time $t$ and three spanwise wing stations ($z \in \{0.25\text{ inboard},\, 0.50\text{ midspan},\, 1.00\text{ wingtip}\}$, 171 train / 186 test points across Episode~0). As reported in \tabref{tab:hale_2d} and \figref{fig:hale_2d}, pairing our temporal changepoint kernel with a spanwise \texttt{SE} factor via \texttt{DimKernel} yields a \textbf{1.8$\times$ reduction in test RMSE} (0.0656 vs.\ 0.1175), a \textbf{2.1$\times$ improvement in Interval Score} (0.920 vs.\ 1.935), and a \textbf{128-point BIC gain} over both isotropic and separable stationary 2D baselines.
+
+\begin{table}[tbp]
+\centering
+\caption{Joint 2D spatio-temporal HALE wing surrogate $y(t, z)$ across inboard, midspan, and wingtip stations (171 train / 186 test, \texttt{experiments/exp\_decomposition.py}).}
+\label{tab:hale_2d}
+\footnotesize
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{2D Kernel Model} & \textbf{BIC} & \textbf{CVLOO RMSE} & \textbf{Test RMSE} & \textbf{Test MAE} & $\mathbf{cov_{95}}$ & $\mathbf{IS_{95}}$ \\
+\midrule
+2D Isotropic \texttt{SE(t, z)} & -627.4 & 0.00812 & 0.1175 & 0.0961 & 1.00 & 1.935 \\
+2D Separable \texttt{SE(t)*SE(z)} & -628.6 & 0.00811 & 0.1168 & 0.0963 & 1.00 & 1.992 \\
+\textbf{2D Changepoint ANOVA \texttt{CP(SE->EXPD*PER)(t)*SE(z)}} & \textbf{-756.3} & \textbf{0.00592} & \textbf{0.0656} & \textbf{0.0428} & 0.61 & \textbf{0.920} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_hale_2d_anova.png}
+\caption{Joint 2D spatio-temporal HALE wing extrapolation across three spanwise stations. Stationary isotropic and separable 2D GPs revert to a flat nonzero offset, whereas 2D Changepoint ANOVA captures the damped aeroelastic ringdown simultaneously along the entire wing span.}
+\label{fig:hale_2d}
+\end{figure}
+
+\subsection{Closed-Loop Progressive Kernel-Cooking Bayesian Optimization (SR-BO)}
+\label{sec:sr_bo}
+
+Finally, we couple progressive complexity kernel cooking with Expected Improvement~\cite{jones1998ego} across 5 independent seeds ($n_{\text{init}} = 7 \to n = 27$ total evaluations) on two multimodal oscillatory objectives: \emph{Modulated Flutter} ($-1.4 e^{-0.22 x}\sin(2\pi x) + 0.08(x - 2.2)^2$ on $[0, 6]$) and \emph{Multi-Frequency Damped} ($e^{-0.25 x}\cos(2.5\pi x) + 0.35\sin(0.8\pi x) + 0.04(x - 1.5)^2$ on $[0, 5]$). As summarized in \tabref{tab:sr_bo} and \figref{fig:sr_bo}, on \emph{Modulated Flutter}, Progressive SR-BO nearly halves median simple regret at mid-budget ($n=17$: 0.0177 vs.\ 0.0314 for Plain BO) and reaches global convergence 5 iterations earlier by growing tree complexity from $L=1$ to $L=3$ as samples accumulate, without prior knowledge of the true frequency used by the fixed periodic oracle. On \emph{Multi-Frequency Damped}, BIC-guided progressive cooking stays parsimonious ($L=1$ median) and achieves zero median regret with zero IQR (vs.\ 0.0003 IQR for Plain BO).
+
+\begin{table}[tbp]
+\centering
+\caption{Closed-loop Bayesian Optimization over 5 seeds ($n_{\text{init}}=7 \to 27$ evaluations, \texttt{experiments/exp\_sr\_bo.py}).}
+\label{tab:sr_bo}
+\footnotesize
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Objective} & \textbf{BO Strategy} & \textbf{Med.\ Regret @ 10 it.} & \textbf{Final Regret (med)} & \textbf{Final Regret (IQR)} & \textbf{Final Leaves (med)} \\
+\midrule
+\multirow{3}{*}{\textbf{Modulated Flutter}}
+ & Plain BO (\texttt{SE} + EI) & 0.03142 & 0.00000 & 0.00000 & 1.0 \\
+ & Fixed Periodic Oracle (\texttt{PER*SE} + EI) & \textbf{0.00000} & 0.00000 & 0.00000 & 2.0 \\
+ & \textbf{Progressive SR-BO (MAP-Elites + EI)} & 0.01767 & \textbf{0.00000} & \textbf{0.00000} & 3.0 \\
+\midrule
+\multirow{3}{*}{\textbf{Multi-Freq.\ Damped}}
+ & Plain BO (\texttt{SE} + EI) & 0.00277 & 0.00000 & 0.00026 & 1.0 \\
+ & Fixed Periodic Oracle (\texttt{PER*SE} + EI) & \textbf{0.00026} & 0.00000 & 0.00000 & 2.0 \\
+ & \textbf{Progressive SR-BO (MAP-Elites + EI)} & 0.00277 & \textbf{0.00000} & \textbf{0.00000} & 1.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig_sr_bo_regret.png}
+\caption{Closed-loop Progressive SR-BO (5 seeds, median and IQR). Top: simple regret vs.\ total function evaluations (log scale). Bottom: mean leaf count $L(T)$ of the progressive schedule (vertical dotted lines mark complexity unlock thresholds at $n=11$ and $n=17$).}
+\label{fig:sr_bo}
+\end{figure}
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Discussion and Roadmap Toward Full Paper}
+\section{Discussion and Open Directions}
 \label{sec:discussion}
 
-The current implementation validates bilevel weighted-tree kernel cooking on 1D benchmarks with modest evaluation budgets (14--18 kernel fits per problem, running in seconds to minutes on CPU). Three extensions are planned for the full AeroBest 2027 paper and subsequent journal study:
-\begin{itemize}
-    \item \textbf{Multi-dimensional ANOVA and changepoint trees:} Extending \eqnref{eq:weighted_tree} to $d > 1$ via dimensional ANOVA decompositions and sigmoidal changepoint operators~\cite{lloyd2014abcd} to handle multi-regime aeroelastic transients (such as the full HALE gust episode) and coupled climate variables (such as CO$_2$--temperature regression~\cite{rasmussen2024climate}).
-    \item \textbf{Cartesian Genetic Programming (CGP) and progressive complexity:} Comparing bounded trees against graph-based CGP representations and progressive search schedules that start from sparse kernels on small DoEs and grow complexity as new samples arrive during Bayesian optimization in SMT and egobox~\cite{saves2024smt,lafage2022egobox}.
-    \item \textbf{Broader TSDL and multi-seed validation:} Benchmarking systematically across diverse TSDL series~\cite{yang2020tsdl} (transport, meteorology, industrial demand) and multi-seed aeroelastic vibration cases with full wall-clock and calibration diagnostics.
-\end{itemize}
+Our experiments deliberately removed composite expert seeds and exposed both clear gains and real open bottlenecks, pointing to four targeted engineering directions:
+\begin{enumerate}
+    \item \textbf{Unifying analytic gradients and non-stationary operators inside SMT:} Currently, SMT relies on derivative-free COBYLA (causing slower fits on Mauna Loa and component collapse on standalone \texttt{SpectralMixture}), whereas non-stationary envelopes and changepoints run in \texttt{sklearn} with analytic L-BFGS-B gradients. Implementing analytic hyperparameter derivatives and non-stationary/changepoint kernels directly inside SMT and Rust-backed \texttt{egobox}~\cite{saves2024smt,lafage2022egobox} will unify the library and accelerate inner MLE fits by an order of magnitude.
+    \item \textbf{Multi-elite niches and Cartesian Genetic Programming (CGP):} Our crossover ablation showed that colliding \texttt{EXPD} and \texttt{EXPG} inside a single $(1, \text{non-stationary})$ niche limits recovery on Growing Flutter. Separating growth/decay descriptors, keeping a multi-objective MOME front per cell, and benchmarking bounded weighted trees against graph-based CGP representations (which factorize multi-mode expressions like $\texttt{EXPD}\times(\texttt{PER}_1 + \texttt{PER}_2)$ naturally) are direct next steps.
+    \item \textbf{Regularized changepoints and calibrated multi-mode aeroelasticity:} On HALE full gust, unconstrained BIC selected an undamped post-gust periodic kernel when only half an oscillation cycle was observed in training. Adding physical damping priors or multi-episode HALE training (varying gust speed $u_{de}$ and gust length $S$ across the full dataset of~\cite{colombo2023hale}) will guard against undamped extrapolation while improving 95\% predictive coverage.
+    \item \textbf{Larger TSDL and coupled climate studies:} Extending our offline loader to broader Time Series Data Library benchmarks~\cite{yang2020tsdl} and multi-output CO$_2$--temperature modeling~\cite{rasmussen2024climate} will complete the cross-domain validation for a follow-up journal study.
+\end{enumerate}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusion}
 \label{sec:conclusion}
 
-We presented a modular bilevel kernel-cooking framework combining bounded weighted expression trees, native SMT spectral mixture and rational quadratic kernels, non-stationary exponential envelopes, exact analytical CVLOO, and 2D MAP-Elites search. Across Mauna Loa CO$_2$, airline passenger traffic, analytical damped and growing flutter, and HALE aeroelastic gust benchmarks, automated search reduces extrapolation error by up to $24\times$ over default GPs, matches or surpasses hand-crafted recipes on seasonal series and damped flutter, and pinpoints changepoint and multi-mode envelopes as the key next step for multi-regime aerospace transients.
+We presented a modular bilevel kernel-cooking framework combining identifiable weighted expression trees, native SMT spectral mixture and rational quadratic kernels, analytic-gradient exponential envelopes and sigmoidal changepoints, exact profile log-ML and Dubrule analytical CVLOO, additive posterior decomposition, and elementary-seeded 2D MAP-Elites search. Across eight 1D benchmarks, 5-seed comparisons against CKS-Greedy and Random Search, a 2D spatio-temporal HALE wing ANOVA study, and closed-loop progressive Bayesian optimization, our results show that (i)~cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys where greedy search stalls (5/5 exact recovery and $18\times$ RMSE reduction on damped flutter), (ii)~evolutionary search discovers calibrated physical structures on real HALE ringdown ($0.060$ RMSE, 100\% coverage), (iii)~2D Changepoint ANOVA nearly halves multi-station HALE wing extrapolation error ($0.066$ vs.\ $0.118$), and (iv)~progressive complexity control accelerates multimodal Bayesian optimization while avoiding small-sample overfitting.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{Acknowledgments}
