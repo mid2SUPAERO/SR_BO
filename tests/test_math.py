@@ -85,23 +85,26 @@ def test_weighted_sum_identifiability():
 
 def test_spectral_mixture_psd_1d_and_2d():
     rng = np.random.default_rng(1)
-    # 1D
+    # 1D (identifiable w_1 = 1 -> 1 free weight + 2*v + 2*mu = 5 params)
     x1 = np.linspace(0, 4, 25).reshape(-1, 1)
-    d1 = (x1[:, None, :] - x1[None, :, :]).reshape(-1, 1)
-    sm1 = SpectralMixture(
-        theta=[0.6, 0.4, 0.05, 0.1, 0.8, 1.7], n_components=2, n_dims=1
+    d1 = np.abs(x1[:, None, :] - x1[None, :, :]).reshape(-1, 1)
+    sm1 = SpectralMixture(theta=[0.6, 0.05, 0.1, 0.8, 1.7], n_components=2, n_dims=1)
+    assert sm1.theta.size == 5
+    np.testing.assert_allclose(
+        sm1.normalized_weights, [1.0 / 1.6, 0.6 / 1.6], atol=1e-12
     )
     K1 = sm1(d1).reshape(25, 25)
     assert np.linalg.eigvalsh(0.5 * (K1 + K1.T)).min() > -1e-10
     assert np.allclose(np.diag(K1), 1.0, atol=1e-12)
-    # 2D Bochner tensor product
+    # 2D Bochner tensor product (1 free weight + 4*v + 4*mu = 9 params)
     x2 = rng.uniform(0, 3, size=(20, 2))
-    d2 = (x2[:, None, :] - x2[None, :, :]).reshape(-1, 2)
+    d2 = np.abs(x2[:, None, :] - x2[None, :, :]).reshape(-1, 2)
     sm2 = SpectralMixture(
-        theta=[0.5, 0.5, 0.05, 0.08, 0.04, 0.10, 0.7, 0.3, 1.2, 0.9],
+        theta=[1.0, 0.05, 0.08, 0.04, 0.10, 0.7, 0.3, 1.2, 0.9],
         n_components=2,
         n_dims=2,
     )
+    assert sm2.theta.size == 9
     K2 = sm2(d2).reshape(20, 20)
     assert np.linalg.eigvalsh(0.5 * (K2 + K2.T)).min() > -1e-10
     assert np.allclose(np.diag(K2), 1.0, atol=1e-12)
@@ -212,13 +215,13 @@ def test_smt_anova_correlation_bounds():
     """Verify arbitrary weighted ANOVA combination K = (w1*k1*k2 + w2*k1 + w3*SM3) / sum(w) in [-1, 1]."""
     rng = np.random.default_rng(42)
     X = rng.uniform(-np.pi, np.pi, size=(24, 3))
-    d = (X[:, None, :] - X[None, :, :]).reshape(-1, 3)
+    d = np.abs(X[:, None, :] - X[None, :, :]).reshape(-1, 3)
 
     # Arbitrary mixed combination including negative-valued SpectralMixture leaf!
     b12 = SmtDimKernel(PowExp([0.6]), dims=0) * SmtDimKernel(Matern32([1.1]), dims=1)
     b1 = SmtDimKernel(PowExp([0.4]), dims=0)
     b3 = SmtDimKernel(
-        SpectralMixture(theta=[1.0, 0.01, 0.7], n_components=1, n_dims=1), dims=2
+        SpectralMixture(theta=[0.01, 0.7], n_components=1, n_dims=1), dims=2
     )
     k_mix = WeightedSum([b12, b1, b3], weights=[2.5, 1.0, 3.5])
 

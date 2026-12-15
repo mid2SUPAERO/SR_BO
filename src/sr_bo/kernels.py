@@ -55,147 +55,305 @@ def spectral_period_hints(t: np.ndarray, y: np.ndarray, k: int = 3) -> list[floa
 
 # ---------------------------------------------------------------------------
 # SMT 2.x Stationary Composite, Spectral & Identifiable Weighted Kernels
+# Use native upstream SMT implementations (PR #863 & PR #864) when installed,
+# with API-compatible local fallbacks for current PyPI SMT releases.
 # ---------------------------------------------------------------------------
 
+try:
+    from smt.kernels import RatQuad, SpectralMixture, SquarExp
 
-class RatQuad(SmtKernel):
-    """Rational Quadratic correlation kernel for SMT KRG.
+    USING_UPSTREAM_SMT_SPECTRAL = True
+except ImportError:
+    USING_UPSTREAM_SMT_SPECTRAL = False
 
-    k(d) = (1 + sum(d^2) / (2 * alpha * scale))^(-alpha),  with theta = [alpha, scale].
-    """
+    class RatQuad(SmtKernel):
+        """Product Rational Quadratic correlation kernel for SMT KRG (fallback for SMT PR #863).
 
-    def __init__(self, theta=(1.0, 1.0)):
-        super().__init__(np.asarray(theta, dtype=float))
+        r(d) = prod_{p=1}^D (1 + d_p^2 / (2 * alpha_p * s_p))^(-alpha_p),
+        with theta = [alpha_1..alpha_D, s_1..s_D].
+        """
 
-    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        n = self.theta.shape[0]
-        alpha = np.maximum(self.theta[: n // 2], 1e-6)
-        scale = np.maximum(self.theta[n // 2 :], 1e-6)
-        r = (1.0 + np.sum(d**2, axis=1, keepdims=True) / (2.0 * alpha * scale)) ** (
-            -alpha
-        )
-        return np.atleast_2d(r).reshape(-1, 1)
+        def __init__(self, theta=(1.0, 1.0)):
+            super().__init__(np.asarray(theta, dtype=float).ravel())
 
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+            n = self.theta.shape[0]
+            alpha = np.maximum(self.theta[: n // 2], 1e-12).reshape(1, -1)
+            scale = np.maximum(self.theta[n // 2 :], 1e-12).reshape(1, -1)
+            u = 1.0 + (d_arr**2) / (2.0 * alpha * scale)
+            r = np.prod(u ** (-alpha), axis=1, keepdims=True)
+            return np.atleast_2d(r).reshape(-1, 1)
 
-class SpectralMixture(SmtKernel):
-    """Spectral Mixture correlation kernel (Wilson & Adams, ICML 2013) for SMT KRG.
+    class SpectralMixture(SmtKernel):
+        """Normalized Bochner Spectral Mixture kernel (fallback for SMT PR #863).
 
-    For d-dimensional lags `d` of shape (N, D):
-        k_SM(d) = [sum_{q=1}^Q w_q * prod_{p=1}^D exp(-2*pi^2 * d_p^2 * v_{q,p}) * cos(2*pi * d_p * mu_{q,p})]
-                  / [sum_{q=1}^Q w_q],
-    normalized so k_SM(0) = 1. Positive-definite in all dimensions by Bochner's theorem.
-    In 1D (D=1), theta has length 3*Q: [w_1..w_Q, v_1..v_Q, mu_1..mu_Q].
-    For D > 1, theta has length Q*(1 + 2*D): [w (Q), v (Q*D), mu (Q*D)].
-    """
+        Fixes w_1 = 1 for identifiability, leaving (Q - 1) + 2*Q*D parameters:
+            theta = [w_2..w_Q, v_{1,1}..v_{Q,D}, mu_{1,1}..mu_{Q,D}].
+        """
 
-    def __init__(
-        self,
-        theta=(1.0, 0.05, 0.5),
-        n_components: int | None = None,
-        n_dims: int = 1,
-    ):
-        arr = np.asarray(theta, dtype=float).ravel()
-        per_comp = 1 + 2 * int(n_dims)
-        if arr.size % per_comp != 0:
-            raise ValueError(
-                f"SpectralMixture theta length must be Q*(1+2*D)={per_comp}*Q, got {arr.size}"
+        def __init__(
+            self,
+            theta=(0.05, 0.5),
+            n_components: int | None = None,
+            n_dims: int = 1,
+        ):
+            arr = np.asarray(theta, dtype=float).ravel()
+            d_dim = int(n_dims)
+            if d_dim < 1:
+                raise ValueError(f"n_dims must be >= 1, got {n_dims}.")
+            per_comp = 1 + 2 * d_dim
+            if n_components is None:
+                if (arr.size + 1) % per_comp != 0:
+                    raise ValueError(
+                        f"SpectralMixture theta length must equal (Q-1)+2*Q*D, got {arr.size}"
+                    )
+                n_components = (arr.size + 1) // per_comp
+            expected = (int(n_components) - 1) + 2 * int(n_components) * d_dim
+            if arr.size != expected:
+                raise ValueError(
+                    f"Expected theta length {expected} for Q={n_components}, D={d_dim}, got {arr.size}"
+                )
+            self.n_dims = d_dim
+            self.n_components = int(n_components)
+            super().__init__(arr)
+
+        @property
+        def normalized_weights(self) -> np.ndarray:
+            if self.n_components == 1:
+                return np.array([1.0], dtype=float)
+            raw = np.concatenate(
+                [[1.0], np.maximum(self.theta[: self.n_components - 1], 1e-12)]
             )
-        self.n_dims = int(n_dims)
-        self.n_components = n_components or (arr.size // per_comp)
-        super().__init__(arr)
+            return raw / float(np.sum(raw))
 
-    @classmethod
-    def from_periodogram(
-        cls, X: np.ndarray, y: np.ndarray, n_components: int = 2
-    ) -> SpectralMixture:
-        """Initialize spectral mixture frequencies from the detrended FFT periodogram (1D)."""
-        X_arr = np.asarray(X, dtype=float)
-        n_dims = 1 if X_arr.ndim == 1 else X_arr.shape[1]
-        std_x = max(float(np.std(X_arr[:, 0] if n_dims > 1 else X_arr)), 1e-6)
-        omegas = spectral_period_hints(
-            X_arr[:, 0] if n_dims > 1 else X_arr, y, k=n_components
-        )
-        mus_1d = [max(w * std_x / (2.0 * np.pi), 1e-3) for w in omegas]
-        while len(mus_1d) < n_components:
-            mus_1d.append(0.05 * (len(mus_1d) + 1))
-        ws = [1.0 / n_components] * n_components
-        vs = [0.02] * (n_components * n_dims)
-        mus = []
-        for m in mus_1d[:n_components]:
-            mus.extend([m] * n_dims)
-        return cls(theta=ws + vs + mus, n_components=n_components, n_dims=n_dims)
+        @classmethod
+        def from_periodogram(
+            cls, X: np.ndarray, y: np.ndarray, n_components: int = 2
+        ) -> SpectralMixture:
+            """Initialize spectral mixture frequencies from detrended FFT periodogram (ddof=1)."""
+            X_arr = np.atleast_2d(np.asarray(X, dtype=float))
+            if X_arr.shape[0] == 1 and X_arr.shape[1] > 1:
+                X_arr = X_arr.T
+            yv = np.asarray(y, dtype=float).ravel()
+            n_dims = X_arr.shape[1]
+            q = int(n_components)
+            mus_per_dim = []
+            for p in range(n_dims):
+                xp = X_arr[:, p]
+                std_x = max(float(np.std(xp, ddof=1)), 1e-6) if xp.size > 1 else 1.0
+                ux, inv = np.unique(xp, return_inverse=True)
+                y_agg = np.bincount(inv, weights=yv) / np.bincount(inv)
+                omegas = spectral_period_hints(ux, y_agg, k=q)
+                mus_p = [max(w * std_x / (2.0 * np.pi), 1e-3) for w in omegas]
+                while len(mus_p) < q:
+                    mus_p.append(0.05 * (len(mus_p) + 1))
+                mus_per_dim.append(mus_p[:q])
+            ws = [1.0] * max(q - 1, 0)
+            vs = [0.02] * (q * n_dims)
+            mus = [mus_per_dim[p][c] for c in range(q) for p in range(n_dims)]
+            return cls(theta=ws + vs + mus, n_components=q, n_dims=n_dims)
 
-    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        q = self.n_components
-        d_arr = np.atleast_2d(np.asarray(d, dtype=float))
-        D = d_arr.shape[1]
-        th = np.maximum(self.theta, 1e-8)
-        w = th[:q]
-        if D == 1 or self.n_dims == 1:
-            v = th[q : 2 * q]
-            mu = th[2 * q : 3 * q]
-            d_sq = d_arr[:, :1] ** 2  # (N, 1)
-            d_lin = d_arr[:, :1]  # (N, 1)
-            gauss = np.exp(-2.0 * (np.pi**2) * d_sq * v[None, :])
-            osc = np.cos(2.0 * np.pi * d_lin * mu[None, :])
-            comp = gauss * osc
-        else:
-            v = th[q : q + q * D].reshape(q, D)
-            mu = th[q + q * D : q + 2 * q * D].reshape(q, D)
-            # (N, 1, D) vs (1, Q, D) -> product across D
-            d3 = d_arr[:, None, :]
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            q = self.n_components
+            d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+            D = self.n_dims
+            n_w = q - 1
+            th = np.maximum(self.theta, 1e-12)
+            w = np.concatenate([[1.0], th[:n_w]]) if n_w > 0 else np.array([1.0])
+            v = th[n_w : n_w + q * D].reshape(q, D)
+            mu = th[n_w + q * D : n_w + 2 * q * D].reshape(q, D)
+            d3 = d_arr[:, None, :D]
             gauss = np.exp(-2.0 * (np.pi**2) * (d3**2) * v[None, :, :])
             osc = np.cos(2.0 * np.pi * d3 * mu[None, :, :])
             comp = np.prod(gauss * osc, axis=2)  # (N, Q)
+            num = np.sum(w[None, :] * comp, axis=1, keepdims=True)
+            return num / float(np.sum(w))
 
-        num = np.sum(w[None, :] * comp, axis=1, keepdims=True)
-        denom = float(np.sum(w))
-        return num / max(denom, 1e-12)
+    class SquarExp(SmtKernel):
+        """Smooth Squared-Exponential correlation kernel exp(-sum_p theta_p * d_p^2) (fallback for SMT PR #863)."""
 
+        def __init__(self, theta=(0.5,)):
+            super().__init__(np.atleast_1d(np.asarray(theta, dtype=float)).ravel())
 
-class SquarExp(SmtKernel):
-    """Smooth Squared-Exponential correlation kernel exp(-sum_p theta_p * d_p^2) for SMT KRG.
-
-    Guarantees C^infty smoothness even when composed inside WeightedSum / SmtDimKernel
-    (where SMT passes absolute lags d = |x - x'| rather than pre-squared lags).
-    """
-
-    def __init__(self, theta=(0.5,)):
-        super().__init__(np.atleast_1d(np.asarray(theta, dtype=float)))
-
-    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        d_arr = np.atleast_2d(np.asarray(d, dtype=float))
-        th = np.maximum(np.atleast_1d(self.theta), 1e-8).reshape(1, -1)
-        r = np.exp(-np.sum(th * (d_arr**2), axis=1, keepdims=True))
-        return np.atleast_2d(r).reshape(-1, 1)
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+            th = np.maximum(np.atleast_1d(self.theta), 1e-12).reshape(1, -1)
+            r = np.exp(-np.sum(th * (d_arr**2), axis=1, keepdims=True))
+            return np.atleast_2d(r).reshape(-1, 1)
 
 
-class SmtDimKernel(SmtKernel):
-    """Coordinate-subset wrapper for native SMT ANOVA correlation kernels.
+try:
+    from smt.kernels import ANOVAKernel, NormalizedKernel, WeightedSum
+    from smt.kernels import DimKernel as SmtDimKernel
 
-    Applies any SMT correlation kernel (SquarExp, PowExp, Matern32, Matern52, RatQuad,
-    SquarSinExp, SpectralMixture) strictly to absolute lag columns `|d[:, dims]|`,
-    preserving unit diagonal k(0) = 1 and [-1, 1] correlation bounds.
-    """
+    USING_UPSTREAM_SMT_COMPOSITION = True
+except ImportError:
+    from itertools import combinations
 
-    def __init__(self, base_kernel: SmtKernel, dims: int | tuple[int, ...]):
-        self.base_kernel = base_kernel
-        self.dims = (
-            (int(dims),) if isinstance(dims, int) else tuple(int(i) for i in dims)
-        )
-        super().__init__(np.atleast_1d(np.asarray(base_kernel.theta, dtype=float)))
+    from smt.kernels import Constant, Product, Sum
 
-    @property
-    def theta(self) -> np.ndarray:
-        return np.atleast_1d(np.asarray(self.base_kernel.theta, dtype=float))
+    USING_UPSTREAM_SMT_COMPOSITION = False
 
-    @theta.setter
-    def theta(self, values) -> None:
-        self.base_kernel.theta = np.atleast_1d(np.asarray(values, dtype=float))
+    def _needs_normalization(corr: SmtKernel) -> bool:
+        if isinstance(corr, (Sum, Constant)):
+            return True
+        if isinstance(corr, Product):
+            return _needs_normalization(corr.corr1) or _needs_normalization(corr.corr2)
+        if isinstance(corr, SmtDimKernel):
+            return _needs_normalization(corr.base_kernel)
+        return False
 
-    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        d_sub = np.abs(np.atleast_2d(np.asarray(d, dtype=float))[:, list(self.dims)])
-        return np.atleast_2d(self.base_kernel(d_sub)).reshape(-1, 1)
+    class NormalizedKernel(SmtKernel):
+        """Renormalize any positive-at-zero SMT composite kernel to [-1, 1] (fallback for SMT PR #864)."""
+
+        def __init__(self, corr: SmtKernel):
+            self.corr = corr
+            self.nbaddition = 0
+
+        @property
+        def theta(self) -> np.ndarray:
+            return np.asarray(self.corr.theta, dtype=float).ravel()
+
+        @theta.setter
+        def theta(self, values) -> None:
+            self.corr.theta = np.asarray(values, dtype=float).ravel()
+
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+            z = float(
+                np.asarray(
+                    self.corr(np.zeros((1, d_arr.shape[1]))), dtype=float
+                ).ravel()[0]
+            )
+            if z <= 0.0:
+                raise ValueError(f"NormalizedKernel requires corr(0) > 0, got {z}.")
+            return np.asarray(self.corr(d_arr), dtype=float).reshape(-1, 1) / z
+
+    class SmtDimKernel(SmtKernel):
+        """Coordinate-subset wrapper for native SMT correlation kernels (fallback for SMT PR #864 DimKernel)."""
+
+        def __init__(self, base_kernel: SmtKernel, dims: int | tuple[int, ...]):
+            self.base_kernel = base_kernel
+            self.dims = (
+                (int(dims),)
+                if isinstance(dims, (int, np.integer))
+                else tuple(int(i) for i in dims)
+            )
+            if not self.dims:
+                raise ValueError("SmtDimKernel requires at least one dimension index.")
+            super().__init__(
+                np.atleast_1d(np.asarray(base_kernel.theta, dtype=float)).ravel()
+            )
+
+        @property
+        def theta(self) -> np.ndarray:
+            return np.atleast_1d(
+                np.asarray(self.base_kernel.theta, dtype=float)
+            ).ravel()
+
+        @theta.setter
+        def theta(self, values) -> None:
+            self.base_kernel.theta = np.asarray(values, dtype=float).ravel()
+
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            d_sub = np.abs(
+                np.atleast_2d(np.asarray(d, dtype=float))[:, list(self.dims)]
+            )
+            return np.atleast_2d(self.base_kernel(d_sub)).reshape(-1, 1)
+
+    class WeightedSum(SmtKernel):
+        """Identifiable convex-weighted combination of SMT correlation branches (fallback for SMT PR #864)."""
+
+        def __init__(
+            self, branches: list[SmtKernel], weights: list[float] | None = None
+        ):
+            if not branches:
+                raise ValueError("WeightedSum requires at least one branch kernel.")
+            self.branches = [
+                NormalizedKernel(b) if _needs_normalization(b) else b for b in branches
+            ]
+            self._branch_sizes = [
+                int(np.atleast_1d(b.theta).size) for b in self.branches
+            ]
+            m = len(self.branches)
+            if weights is None:
+                self._free_weights = np.ones(max(m - 1, 0), dtype=float)
+            else:
+                w_arr = np.asarray(weights, dtype=float).ravel()
+                if w_arr.size != m:
+                    raise ValueError(f"Expected {m} weights, got {w_arr.size}")
+                if np.any(w_arr <= 0.0) or not np.all(np.isfinite(w_arr)):
+                    raise ValueError(
+                        "WeightedSum requires finite, strictly positive weights."
+                    )
+                self._free_weights = (
+                    (w_arr[1:] / w_arr[0]) if m > 1 else np.empty(0, dtype=float)
+                )
+            super().__init__(self._pack_theta())
+
+        def _pack_theta(self) -> np.ndarray:
+            parts = []
+            if self._free_weights.size > 0:
+                parts.append(self._free_weights)
+            parts.extend(np.atleast_1d(b.theta) for b in self.branches)
+            return np.concatenate(parts)
+
+        @property
+        def theta(self) -> np.ndarray:
+            return self._pack_theta()
+
+        @theta.setter
+        def theta(self, values) -> None:
+            arr = np.asarray(values, dtype=float).ravel()
+            n_free = max(len(self.branches) - 1, 0)
+            if n_free > 0:
+                self._free_weights = np.maximum(arr[:n_free], 1e-12)
+            offset = n_free
+            for branch, sz in zip(self.branches, self._branch_sizes):
+                branch.theta = arr[offset : offset + sz]
+                offset += sz
+
+        @property
+        def normalized_weights(self) -> np.ndarray:
+            if len(self.branches) == 1:
+                return np.array([1.0], dtype=float)
+            raw = np.concatenate([[1.0], np.maximum(self._free_weights, 1e-12)])
+            return raw / float(np.sum(raw))
+
+        def branch_values(self, d) -> list[np.ndarray]:
+            """Evaluate each weighted branch w_j * K_j(d) individually (for posterior decomposition)."""
+            w_norm = self.normalized_weights
+            return [
+                wj * np.atleast_2d(branch(d)).reshape(-1, 1)
+                for wj, branch in zip(w_norm, self.branches)
+            ]
+
+        def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+            acc = None
+            for weighted_val in self.branch_values(d):
+                acc = weighted_val if acc is None else acc + weighted_val
+            return acc
+
+    def ANOVAKernel(
+        n_dims: int, max_order: int = 2, base_factory=None, weights=None
+    ) -> WeightedSum:
+        """Construct a renormalized additive/interaction kernel in [-1, 1] (fallback for SMT PR #864)."""
+        n_dims = int(n_dims)
+        max_order = int(max_order)
+        if n_dims < 1:
+            raise ValueError(f"n_dims must be >= 1, got {n_dims}.")
+        if max_order < 1 or max_order > n_dims:
+            raise ValueError(f"max_order must lie in [1, {n_dims}], got {max_order}.")
+        make_base = base_factory or (lambda dim: Matern52([0.5]))
+        branches: list[SmtKernel] = []
+        for order in range(1, max_order + 1):
+            for subset in combinations(range(n_dims), order):
+                branch: SmtKernel = SmtDimKernel(make_base(subset[0]), subset[0])
+                for dim in subset[1:]:
+                    branch = branch * SmtDimKernel(make_base(dim), dim)
+                branches.append(branch)
+        return WeightedSum(branches, weights=weights)
 
 
 def build_smt_anova_kernel(
@@ -203,99 +361,14 @@ def build_smt_anova_kernel(
     include_interactions: bool = True,
     base_factory=None,
 ) -> WeightedSum:
-    """Build a normalized functional ANOVA correlation kernel in native SMT:
+    """Build a renormalized additive/interaction correlation kernel in native SMT.
 
-        R_ANOVA(d) = (sum_p w_p k_p(d_p) + sum_{p<q} w_{pq} k_{pq,1}(d_p) k_{pq,2}(d_q)) / sum(w),
-
-    guaranteed PSD with R_ANOVA(0) = 1 and R_ANOVA(d) in [-1, 1] for all d in R^{n_dims}.
+    Uses ``SquarExp([0.5])`` per coordinate by default for smooth benchmark consistency
+    with ``experiments/exp_smt_anova.py`` and delegates to ``ANOVAKernel``.
     """
     make_base = base_factory or (lambda dim: SquarExp([0.5]))
-    branches: list[SmtKernel] = []
-    # 1st-order main effects
-    for p in range(n_dims):
-        branches.append(SmtDimKernel(make_base(p), dims=p))
-    # 2nd-order pairwise interactions
-    if include_interactions and n_dims >= 2:
-        for p in range(n_dims):
-            for q in range(p + 1, n_dims):
-                b_pq = SmtDimKernel(make_base(p), dims=p) * SmtDimKernel(
-                    make_base(q), dims=q
-                )
-                branches.append(b_pq)
-    return WeightedSum(branches)
-
-
-class WeightedSum(SmtKernel):
-    """Identifiable convex-weighted additive composition of SMT kernel branches:
-
-        K(d) = (K_1(d) + sum_{j=2}^M w_j * K_j(d)) / (1 + sum_{j=2}^M w_j),
-
-    Fixing w_1 = 1 removes scale invariance (eliminating the flat direction in COBYLA
-    and matching the exact M - 1 free branch-weight degrees of freedom in BIC).
-    The M - 1 free weights and all leaf hyperparameters theta_j are concatenated inside
-    self.theta and optimized jointly in the inner bilevel MLE problem.
-    Normalized so K(0) = 1.
-    """
-
-    def __init__(self, branches: list[SmtKernel], weights: list[float] | None = None):
-        if not branches:
-            raise ValueError("WeightedSum requires at least one branch kernel.")
-        self.branches = list(branches)
-        self._branch_sizes = [int(np.atleast_1d(b.theta).size) for b in self.branches]
-        m = len(self.branches)
-        if weights is None:
-            self._free_weights = np.ones(max(m - 1, 0), dtype=float)
-        else:
-            w_arr = np.maximum(np.asarray(weights, dtype=float).ravel(), 1e-6)
-            if w_arr.size != m:
-                raise ValueError(f"Expected {m} weights, got {w_arr.size}")
-            self._free_weights = (
-                (w_arr[1:] / w_arr[0]) if m > 1 else np.empty(0, dtype=float)
-            )
-        super().__init__(self._pack_theta())
-
-    def _pack_theta(self) -> np.ndarray:
-        parts = []
-        if self._free_weights.size > 0:
-            parts.append(self._free_weights)
-        parts.extend(np.atleast_1d(b.theta) for b in self.branches)
-        return np.concatenate(parts)
-
-    @property
-    def theta(self) -> np.ndarray:
-        return self._pack_theta()
-
-    @theta.setter
-    def theta(self, values) -> None:
-        arr = np.asarray(values, dtype=float).ravel()
-        n_free = max(len(self.branches) - 1, 0)
-        if n_free > 0:
-            self._free_weights = np.maximum(arr[:n_free], 1e-8)
-        offset = n_free
-        for branch, sz in zip(self.branches, self._branch_sizes):
-            branch.theta = arr[offset : offset + sz]
-            offset += sz
-
-    @property
-    def normalized_weights(self) -> np.ndarray:
-        if len(self.branches) == 1:
-            return np.array([1.0], dtype=float)
-        raw = np.concatenate([[1.0], np.maximum(self._free_weights, 1e-8)])
-        return raw / float(np.sum(raw))
-
-    def branch_values(self, d) -> list[np.ndarray]:
-        """Evaluate each weighted branch w_j * K_j(d) individually (for posterior decomposition)."""
-        w_norm = self.normalized_weights
-        return [
-            wj * np.atleast_2d(branch(d)).reshape(-1, 1)
-            for wj, branch in zip(w_norm, self.branches)
-        ]
-
-    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
-        acc = None
-        for weighted_val in self.branch_values(d):
-            acc = weighted_val if acc is None else acc + weighted_val
-        return acc
+    max_order = 2 if (include_interactions and n_dims >= 2) else 1
+    return ANOVAKernel(n_dims=n_dims, max_order=max_order, base_factory=make_base)
 
 
 # ---------------------------------------------------------------------------
@@ -584,5 +657,5 @@ def build_smt_leaf(
     if name == "SM":
         w = params.get("omega", omegas[0] if omegas else 2.0 * np.pi)
         mu = max(w * std_x / (2.0 * np.pi), 1e-3)
-        return SpectralMixture(theta=[1.0, 0.02, mu], n_components=1)
+        return SpectralMixture(theta=[0.02, mu], n_components=1, n_dims=1)
     raise ValueError(f"Unknown SMT leaf kernel: {name!r}")

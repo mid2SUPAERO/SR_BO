@@ -237,8 +237,7 @@ def fit_spectral_mixture_gp(
     n_params = int(k_sm.theta.size) + poly_deg + 2
     bic = float(-2.0 * log_ml + n_params * np.log(max(n, 2)))
     loo = exact_cvloo_smt(sm)
-    w = np.maximum(k_sm.theta[:n_components], 1e-8)
-    w_norm = list(np.round(w / np.sum(w), 4))
+    w_norm = list(np.round(k_sm.normalized_weights, 4))
     return FittedKernelModel(
         tree=((make_leaf(f"SM{n_components}"),),),
         tree_label=f"SpectralMixture(Q={n_components})",

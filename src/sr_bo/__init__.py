@@ -33,9 +33,11 @@ from .kernel_sr import (
     simplify_tree,
 )
 from .kernels import (
+    ANOVAKernel,
     ChangepointKernel,
     DimKernel,
     ExpEnvelope,
+    NormalizedKernel,
     RatQuad,
     SmtDimKernel,
     SpectralMixture,
@@ -53,12 +55,14 @@ from .metrics import (
 )
 
 __all__ = [
+    "ANOVAKernel",
     "BORunResult",
     "ChangepointKernel",
     "DimKernel",
     "ExpEnvelope",
     "FittedKernelModel",
     "MapElitesResult",
+    "NormalizedKernel",
     "RatQuad",
     "SmtDimKernel",
     "SpectralMixture",
