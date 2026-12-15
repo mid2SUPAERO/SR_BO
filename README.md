@@ -15,8 +15,8 @@ SR_BO/
 ├── src/
 │   └── sr_bo/                         # Modular Kernel Cooking & SR-BO Python library
 │       ├── datasets.py                # Unified offline loaders + NOAA / TSDL hooks
-│       ├── kernels.py                 # SMT RatQuad, dD SpectralMixture, identifiable WeightedSum (w1=1)
-│       │                              # + analytic-gradient sklearn ExpEnvelope, ChangepointKernel, DimKernel
+│       ├── kernels.py                 # SMT SquarExp, RatQuad, dD SpectralMixture, SmtDimKernel ANOVA,
+│       │                              # identifiable WeightedSum (omega_1=1, R in [-1,1]) + sklearn ExpEnvelope/CP/DimKernel
 │       ├── kernel_sr.py               # Algebraic simplification, elementary-seeded MAP-Elites, CKS-Greedy,
 │       │                              # Random Search, cross-niche multiplicative crossover, decomposition
 │       ├── metrics.py                 # Exact SMT log-ML, exact Dubrule/RW CVLOO, exact log-normal NLPD, IS95
@@ -36,6 +36,7 @@ SR_BO/
 │   ├── exp_search_comparison.py       # 5-seed head-to-head: MAP-Elites vs CKS-Greedy vs Random Search (B=28)
 │   ├── exp_crossover_ablation.py      # 5-seed epistasis ablation: additive-only vs cross-niche multiplicative crossover
 │   ├── exp_decomposition.py           # Rasmussen-style posterior decomposition & 2D spatio-temporal HALE ANOVA
+│   ├── exp_smt_anova.py               # Native SMT renormalized weighted ANOVA (R in [-1, 1]) on 3D Ishigami
 │   ├── exp_sr_bo.py                   # 5-seed closed-loop Progressive SR-BO vs Plain BO & Fixed Periodic BO
 │   ├── exp_mauna_loa.py               # Standalone Mauna Loa runner
 │   ├── exp_traffic.py                 # Standalone Airline Traffic runner
@@ -57,9 +58,9 @@ SR_BO/
 
 ## Key Methodological Building Blocks (`src/sr_bo/`)
 
-1. **Identifiable Weighted Kernel Trees (`WeightedSum` with $w_1=1$) & Algebraic Simplification (`simplify_tree`):**
-   $$K_T(d) = \frac{B_1(d) + \sum_{j=2}^{M} w_j B_j(d)}{1 + \sum_{j=2}^{M} w_j}, \qquad B_j(d) = \prod_{\ell=1}^{D_j} K_{j,\ell}(d), \qquad 1 \le M \le W_{\max},\quad 1 \le D_j \le D_{\max}.$$
-   Fixing $w_1=1$ removes scale invariance in COBYLA and yields the exact $M-1$ free branch weights in BIC, while `simplify_tree` eliminates idempotent/opposing duplicates (`SE*SE`, `EXPD*EXPG`, duplicate branches).
+1. **Renormalized Identifiable Weighted ANOVA Trees (`WeightedSum` with $\omega_1=1$, $R_T(d) \in [-1, 1]$) & Algebraic Simplification:**
+   $$R_T(d) = \frac{\sum_{j=1}^{M} \omega_j \prod_{\ell=1}^{D_j} k_{j,\ell}(d_{S_{j,\ell}})}{\sum_{j=1}^{M} \omega_j}, \qquad \omega_1 = 1,\; \omega_j > 0,\; 1 \le M \le W_{\max},\; 1 \le D_j \le D_{\max}.$$
+   Renormalizing by $\sum_j \omega_j$ guarantees PSD preservation, exact unit diagonal $R_T(0)=1$, and strict correlation bounds $R_T(d) \in [-1, 1]$ for any arbitrary additive/multiplicative or functional ANOVA combination (even with negative-valued `SpectralMixture` leaves), while fixing $\omega_1=1$ removes scale invariance in COBYLA and gives the exact $M-1$ free weights in BIC.
 2. **Spectral, Non-Stationary, Changepoint & Dimensional ANOVA Kernels:**
    - **SMT (`smt >= 2.10`):** `RatQuad`, $d$-dimensional Bochner **`SpectralMixture`** (FFT-initialized), and identifiable **`WeightedSum`**.
    - **Analytic-gradient `sklearn` kernels** (verified to $<10^{-8}$ in `tests/test_math.py`): **`ExpEnvelope`** (`EXPD`/`EXPG`), sigmoidal **`ChangepointKernel`** (`CP(B1 -> B2)`), and **`DimKernel`** for $d>1$ ANOVA.
@@ -92,7 +93,18 @@ SR_BO/
 - Greedy **CKS** gets deterministically trapped **5/5 times** on Damped Flutter (`PER*SE`, RMSE `0.0837`, IQR `0.00`) because standalone `EXPD` (BIC `+44`) and `PER` (`+52`) both score far worse than `SE` (`-51`).
 - Enabling **cross-niche multiplicative recombination (`B_a * B_b`)** inside MAP-Elites raises exact `EXPD*PER` recovery from **1/5 to 5/5 (100%)**, cutting median RMSE from **`0.0838` to `0.0047` (IQR `0.0000`)** and median BIC from `-82.1` to `-149.0`.
 
-### 3. Joint 2D Spatio-Temporal HALE Wing Surrogate (`hale_2d_anova_summary.csv`, 3 spanwise stations)
+### 3. Multidimensional Weighted ANOVA: Native SMT 3D Ishigami & 2D HALE (`smt_anova_ishigami_summary.csv`, `hale_2d_anova_summary.csv`)
+
+**Native SMT `KRG` on 3D Ishigami ($n_{\text{train}}=80, n_{\text{test}}=1000$, 3 seeds, $R_T(d) \in [-1, 1]$):**
+
+| Native SMT Correlation Kernel | BIC | CVLOO RMSE | Test RMSE | $R^2$ | Cov95 | IS95 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Product `SE` ($k_1 k_2 k_3$) | 360.8 | 1.4631 | 1.3958 | 0.8576 | 0.920 | 6.385 |
+| Additive ANOVA (3 main effects) | 468.8 | 2.0235 | 1.8616 | 0.7300 | 0.611 | 20.031 |
+| Weighted 2nd-Order ANOVA (6 terms) | 145.5 | 0.0877 | 0.0807 | 0.9995 | 0.885 | 0.136 |
+| **Pruned Sparse ANOVA ($\tilde{\omega}_j \ge 0.05$)** | **84.2** | **0.0601** | **0.0593** *(23.5×)* | **0.9998** | **0.933** | **0.120** *(53×)* |
+
+**Joint 2D Spatio-Temporal HALE Wing Surrogate (3 spanwise stations):**
 
 | 2D Model | BIC | CVLOO RMSE | Test RMSE | Test MAE | Cov95 | IS95 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -120,6 +132,7 @@ python experiments/run_benchmark.py
 python experiments/exp_search_comparison.py
 python experiments/exp_crossover_ablation.py
 python experiments/exp_decomposition.py
+python experiments/exp_smt_anova.py
 python experiments/exp_sr_bo.py
 ```
 

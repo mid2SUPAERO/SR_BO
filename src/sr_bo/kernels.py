@@ -145,6 +145,74 @@ class SpectralMixture(SmtKernel):
         return num / max(denom, 1e-12)
 
 
+class SquarExp(SmtKernel):
+    """Smooth Squared-Exponential correlation kernel exp(-sum_p theta_p * d_p^2) for SMT KRG.
+
+    Guarantees C^infty smoothness even when composed inside WeightedSum / SmtDimKernel
+    (where SMT passes absolute lags d = |x - x'| rather than pre-squared lags).
+    """
+
+    def __init__(self, theta=(0.5,)):
+        super().__init__(np.atleast_1d(np.asarray(theta, dtype=float)))
+
+    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+        d_arr = np.atleast_2d(np.asarray(d, dtype=float))
+        th = np.maximum(np.atleast_1d(self.theta), 1e-8).reshape(1, -1)
+        r = np.exp(-np.sum(th * (d_arr**2), axis=1, keepdims=True))
+        return np.atleast_2d(r).reshape(-1, 1)
+
+
+class SmtDimKernel(SmtKernel):
+    """Coordinate-subset wrapper for native SMT ANOVA correlation kernels.
+
+    Applies any SMT correlation kernel (SquarExp, PowExp, Matern32, Matern52, RatQuad,
+    SquarSinExp, SpectralMixture) strictly to absolute lag columns `|d[:, dims]|`,
+    preserving unit diagonal k(0) = 1 and [-1, 1] correlation bounds.
+    """
+
+    def __init__(self, base_kernel: SmtKernel, dims: int | tuple[int, ...]):
+        self.base_kernel = base_kernel
+        self.dims = (int(dims),) if isinstance(dims, int) else tuple(int(i) for i in dims)
+        super().__init__(np.atleast_1d(np.asarray(base_kernel.theta, dtype=float)))
+
+    @property
+    def theta(self) -> np.ndarray:
+        return np.atleast_1d(np.asarray(self.base_kernel.theta, dtype=float))
+
+    @theta.setter
+    def theta(self, values) -> None:
+        self.base_kernel.theta = np.atleast_1d(np.asarray(values, dtype=float))
+
+    def __call__(self, d, grad_ind=None, hess_ind=None, derivative_params=None):
+        d_sub = np.abs(np.atleast_2d(np.asarray(d, dtype=float))[:, list(self.dims)])
+        return np.atleast_2d(self.base_kernel(d_sub)).reshape(-1, 1)
+
+
+def build_smt_anova_kernel(
+    n_dims: int,
+    include_interactions: bool = True,
+    base_factory=None,
+) -> WeightedSum:
+    """Build a normalized functional ANOVA correlation kernel in native SMT:
+
+        R_ANOVA(d) = (sum_p w_p k_p(d_p) + sum_{p<q} w_{pq} k_{pq,1}(d_p) k_{pq,2}(d_q)) / sum(w),
+
+    guaranteed PSD with R_ANOVA(0) = 1 and R_ANOVA(d) in [-1, 1] for all d in R^{n_dims}.
+    """
+    make_base = base_factory or (lambda dim: SquarExp([0.5]))
+    branches: list[SmtKernel] = []
+    # 1st-order main effects
+    for p in range(n_dims):
+        branches.append(SmtDimKernel(make_base(p), dims=p))
+    # 2nd-order pairwise interactions
+    if include_interactions and n_dims >= 2:
+        for p in range(n_dims):
+            for q in range(p + 1, n_dims):
+                b_pq = SmtDimKernel(make_base(p), dims=p) * SmtDimKernel(make_base(q), dims=q)
+                branches.append(b_pq)
+    return WeightedSum(branches)
+
+
 class WeightedSum(SmtKernel):
     """Identifiable convex-weighted additive composition of SMT kernel branches:
 
@@ -185,7 +253,7 @@ class WeightedSum(SmtKernel):
 
     @theta.setter
     def theta(self, values) -> None:
-        arr = np.atleast_1d(np.asarray(values, dtype=float))
+        arr = np.asarray(values, dtype=float).ravel()
         n_free = max(len(self.branches) - 1, 0)
         if n_free > 0:
             self._free_weights = np.maximum(arr[:n_free], 1e-8)

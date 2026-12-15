@@ -24,8 +24,10 @@ from sr_bo.kernels import (
     DimKernel,
     ExpEnvelope,
     RatQuad,
+    SmtDimKernel,
     SpectralMixture,
     WeightedSum,
+    build_smt_anova_kernel,
 )
 from sr_bo.metrics import (
     exact_cvloo_sklearn,
@@ -188,9 +190,50 @@ def test_smt_and_sklearn_exact_log_ml_and_cvloo():
     print("SMT/sklearn log-ML, Dubrule CVLOO, and log-normal NLPD verified to <1e-11!")
 
 
+def test_smt_anova_correlation_bounds():
+    """Verify arbitrary weighted ANOVA combination K = (w1*k1*k2 + w2*k1 + w3*SM3) / sum(w) in [-1, 1]."""
+    rng = np.random.default_rng(42)
+    X = rng.uniform(-np.pi, np.pi, size=(24, 3))
+    d = (X[:, None, :] - X[None, :, :]).reshape(-1, 3)
+
+    # Arbitrary mixed combination including negative-valued SpectralMixture leaf!
+    b12 = SmtDimKernel(PowExp([0.6]), dims=0) * SmtDimKernel(Matern32([1.1]), dims=1)
+    b1 = SmtDimKernel(PowExp([0.4]), dims=0)
+    b3 = SmtDimKernel(SpectralMixture(theta=[1.0, 0.01, 0.7], n_components=1, n_dims=1), dims=2)
+    k_mix = WeightedSum([b12, b1, b3], weights=[2.5, 1.0, 3.5])
+
+    # Verify theta getter/setter round-trip through WeightedSum -> Product -> SmtDimKernel
+    th_orig = k_mix.theta.copy()
+    k_mix.theta = th_orig * 1.15
+    np.testing.assert_allclose(k_mix.theta, th_orig * 1.15, atol=1e-12)
+    k_mix.theta = th_orig
+
+    R = k_mix(d).reshape(24, 24)
+    # 1. Strictly inside [-1, 1] and attains negative values (from SpectralMixture)
+    assert R.min() >= -1.0 - 1e-12 and R.max() <= 1.0 + 1e-12
+    assert R.min() < 0.0, "Expected negative correlations from SpectralMixture branch"
+    # 2. Exact unit diagonal R(0) = 1
+    np.testing.assert_allclose(np.diag(R), 1.0, atol=1e-12)
+    # 3. Positive semi-definite
+    assert np.linalg.eigvalsh(0.5 * (R + R.T)).min() > -1e-10
+
+    # Also test full 3D ANOVA builder inside actual SMT KRG training
+    k_anova = build_smt_anova_kernel(n_dims=3, include_interactions=True)
+    y = np.sin(X[:, 0]) + 7.0 * np.sin(X[:, 1]) ** 2 + 0.1 * (X[:, 2] ** 4) * np.sin(X[:, 0])
+    sm = KRG(print_global=False, corr=k_anova, poly="constant", eval_noise=False, n_start=1)
+    sm.set_training_values(X, y)
+    sm.train()
+    R_fit = k_anova(d).reshape(24, 24)
+    assert R_fit.min() >= -1.0 - 1e-12 and R_fit.max() <= 1.0 + 1e-12
+    np.testing.assert_allclose(np.diag(R_fit), 1.0, atol=1e-12)
+    assert abs(float(np.sum(k_anova.normalized_weights)) - 1.0) < 1e-12
+    print(f"SMT ANOVA [-1, 1] bounds & KRG fit OK: R in [{R.min():.3f}, {R.max():.3f}], sum(w_tilde)=1.0")
+
+
 if __name__ == "__main__":
     test_weighted_sum_identifiability()
     test_spectral_mixture_psd_1d_and_2d()
+    test_smt_anova_correlation_bounds()
     test_analytic_gradients()
     test_smt_and_sklearn_exact_log_ml_and_cvloo()
     print("ALL MATH TESTS PASSED.")

@@ -9,7 +9,8 @@
 \usepackage[T1]{fontenc}
 \usepackage{graphicx}
 \usepackage{subcaption}
-\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\newtheorem{proposition}{Proposition}
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{algorithm}
@@ -54,7 +55,7 @@ joseph.morlier@isae-supaero.fr}
 % Abstract and keywords
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-\abstract{Gaussian process (GP) surrogates are widely used in aerospace design optimization and physical forecasting because they combine nonlinear prediction with closed-form uncertainty quantification. In practice, however, extrapolation accuracy depends strongly on choosing an appropriate covariance kernel. Standard stationary kernels tend to revert toward a flat mean outside the training interval, whereas hand-crafted composite kernels require domain expertise and careful frequency initialization. Building on our open-source kernel composition library in the Surrogate Modeling Toolbox (SMT), this paper formulates automated kernel design (``kernel cooking'') as a bilevel symbolic regression problem. Candidate covariance functions are represented as algebraically simplified, depth- and width-bounded weighted expression trees combining additive and multiplicative leaves, including rational quadratic, periodic, spectral mixture, non-stationary exponential envelope, and sigmoidal changepoint operators. In the inner problem, identifiable branch weights and kernel hyperparameters are optimized jointly by maximum likelihood, while exact profile log-likelihood (BIC) and exact analytical Dubrule leave-one-out cross-validation (CVLOO) are extracted directly from the fitted Cholesky factorization with zero refits. In the outer loop, a two-dimensional MAP-Elites search initialized exclusively from elementary depth-1 leaves illuminates kernel trees across complexity and regularity niches. Across eight cross-domain benchmarks (Mauna Loa CO$_2$, airline passenger traffic, cardinal sine, analytical damped and growing aeroelastic flutter, and real High-Altitude Long-Endurance [HALE] wing gust responses), multi-seed comparisons against greedy Compositional Kernel Search (CKS) and Random Search show that cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys (5/5 exact recovery and 18$\times$ RMSE reduction on damped flutter, where greedy CKS is trapped 5/5 times). On real HALE wing data, elementary-seeded MAP-Elites discovers a calibrated damped ringdown surrogate (0.060 RMSE, 100\% coverage), while a 2D spatio-temporal Changepoint ANOVA kernel cuts multi-station wing-displacement RMSE nearly in half (0.066 vs.\ 0.118). Finally, coupling progressive complexity control with Expected Improvement demonstrates closed-loop kernel-cooking Bayesian optimization. All code, unit tests, and reproducible benchmarks are hosted at \url{https://github.com/mid2SUPAERO/SR_BO}.}
+\abstract{Gaussian process (GP) surrogates are widely used in aerospace design optimization and physical forecasting because they combine nonlinear prediction with closed-form uncertainty quantification. In practice, however, extrapolation accuracy depends strongly on choosing an appropriate covariance kernel. Standard stationary kernels tend to revert toward a flat mean outside the training interval, whereas hand-crafted composite kernels require domain expertise and careful frequency initialization. Building on our open-source kernel composition library in the Surrogate Modeling Toolbox (SMT), this paper formulates automated kernel design (``kernel cooking'') as a bilevel symbolic regression problem. Candidate covariance functions are represented as algebraically simplified, depth- and width-bounded weighted expression trees combining arbitrary additive main effects and multiplicative interactions, renormalized by $\sum_j \omega_j$ to remain valid correlation kernels in $[-1, 1]$ (including rational quadratic, periodic, spectral mixture, and multidimensional ANOVA trees), alongside analytic-gradient non-stationary exponential envelope and sigmoidal changepoint operators. In the inner problem, identifiable branch weights $\omega$ and kernel hyperparameters $\theta$ are optimized jointly by maximum likelihood, while exact profile log-likelihood (BIC) and exact analytical Dubrule leave-one-out cross-validation (CVLOO) are extracted directly from the fitted Cholesky factorization with zero refits. In the outer loop, a two-dimensional MAP-Elites search initialized exclusively from elementary depth-1 leaves illuminates kernel trees across complexity and regularity niches. Across eight 1D benchmarks (Mauna Loa CO$_2$, airline passenger traffic, cardinal sine, analytical damped and growing aeroelastic flutter, and real High-Altitude Long-Endurance [HALE] wing gust responses), multi-seed comparisons against greedy Compositional Kernel Search (CKS) and Random Search show that cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys (5/5 exact recovery and 18$\times$ RMSE reduction on damped flutter). In multidimensional settings, native SMT renormalized weighted ANOVA cuts 3D Ishigami RMSE by 23.5$\times$ (0.059 vs.\ 1.396, $R^2 = 0.9998$), while 2D spatio-temporal Changepoint ANOVA nearly halves multi-station HALE wing extrapolation error (0.066 vs.\ 0.118). Finally, coupling progressive complexity control with Expected Improvement demonstrates closed-loop kernel-cooking Bayesian optimization. All code, unit tests, and reproducible benchmarks are hosted at \url{https://github.com/mid2SUPAERO/SR_BO}.}
 
 \keywords{Gaussian processes, Kernel composition, Symbolic regression, MAP-Elites, Spectral mixture kernels, Changepoint kernels, Aeroelastic flutter, Bayesian optimization, Surrogate Modeling Toolbox (SMT)}
 
@@ -73,7 +74,7 @@ Automated kernel discovery has been explored through greedy Compositional Kernel
 
 This paper connects symbolic regression~\cite{cranmer2023pysr}, Quality-Diversity evolutionary search (MAP-Elites~\cite{mouret2015mapelites}), open-source SMT kernel engineering~\cite{saves2024smt,gonel2025aerobest}, and closed-loop Bayesian optimization~\cite{jones1998ego,lafage2022egobox}. Our contributions are fourfold:
 \begin{enumerate}
-    \item \textbf{Identifiable weighted trees, spectral mixtures, and non-stationary/changepoint operators:} We formulate bounded weighted expression trees with $M-1$ identifiable branch weights ($w_1=1$) optimized jointly with leaf parameters $\theta$, extend SMT with native $d$-dimensional \emph{Spectral Mixture}~\cite{wilson2013sm} and \emph{Rational Quadratic} kernels, and introduce analytic-gradient exponential envelopes (\texttt{EXPD}/\texttt{EXPG}), sigmoidal changepoints (\texttt{CP}), and dimensional ANOVA wrappers (\texttt{DimKernel}) verified to $<10^{-9}$ against finite differences.
+    \item \textbf{Renormalized weighted ANOVA trees, spectral mixtures, and changepoint operators:} We formulate bounded weighted expression trees $R_T(d) = \sum_{j=1}^M \omega_j B_j(d) / \sum_{j=1}^M \omega_j$ with $M-1$ identifiable weights ($\omega_1=1$) optimized jointly with leaf parameters $\theta$, proving PSD preservation and $[-1, 1]$ correlation bounds for arbitrary additive-multiplicative and functional ANOVA combinations~\cite{durrande2012additive}. We extend SMT with native $d$-dimensional \emph{Spectral Mixture}~\cite{wilson2013sm}, \emph{Rational Quadratic}, and coordinate-sliced \texttt{SmtDimKernel} ANOVA blocks, alongside analytic-gradient exponential envelopes (\texttt{EXPD}/\texttt{EXPG}) and sigmoidal changepoints (\texttt{CP}).
     \item \textbf{Exact likelihood, exact analytical CVLOO, and exact posterior decomposition:} We derive and unit-test (to $<10^{-11}$) exact raw-scale Gaussian profile log-likelihood and exact Dubrule leave-one-out cross-validation (CVLOO)~\cite{dubrule1983cross} for both SMT and scikit-learn GPs, exact log-normal negative log predictive density (NLPD) for positive series, and closed-form additive/changepoint posterior component decomposition.
     \item \textbf{Unbiased evolutionary evaluation and epistasis diagnosis:} Removing hand-crafted composite seeds (\emph{elementary depth-1 initialization} plus algebraic tree simplification), we benchmark MAP-Elites head-to-head against greedy CKS~\cite{duvenaud2013cks} and Random Search over 5 seeds at equal budget. We identify a multiplicative epistasis trap on aeroelastic flutter where greedy CKS fails 5/5 times, and prove via ablation that cross-niche multiplicative recombination inside MAP-Elites raises exact recovery from 1/5 to 5/5.
     \item \textbf{Aerospace HALE validation and closed-loop progressive SR-BO:} Across eight 1D benchmarks, a joint 2D spatio-temporal High-Altitude Long-Endurance (HALE) wing surrogate~\cite{colombo2023hale}, and closed-loop Expected Improvement optimization with progressive complexity control, we release all offline datasets, unit tests, and reproducible scripts at \url{https://github.com/mid2SUPAERO/SR_BO}.
@@ -101,26 +102,47 @@ v_i^{\text{LOO}} = \frac{\hat{\sigma}_{\text{raw}}^2}{(P_{\text{OK}})_{ii}}, \qq
 Note that in SMT~2.x, \texttt{optimal\_par["sigma2"]} already incorporates $\sigma_y^2$, whereas \texttt{optimal\_rlf\_value} reports an unhalved base-10 reduced criterion $-(n - p_{\text{trend}})\log_{10}(\hat{\sigma}_{\text{norm}}^2) - \log_{10}|R|$. To avoid scale or factor-of-two discrepancies in model selection, we compute the exact raw-scale Gaussian profile log marginal likelihood directly from $C$, $\gamma$, and $\sigma_y$ using the MLE variance $\hat{\sigma}^2_{\text{MLE}} = \sigma_y^2 \|C^\top \gamma\|_2^2 / n$:
 \begin{equation}
 \label{eq:logml_smt}
-\ln \hat{p}(y \mid X, \hat{\theta}, \hat{w}, T) = -\frac{1}{2}\left(n \ln(2\pi) + n \ln \hat{\sigma}^2_{\text{MLE}} + 2 \sum_{i=1}^n \ln C_{ii} + n\right),
+\ln \hat{p}(y \mid X, \hat{\theta}, \hat{\omega}, T) = -\frac{1}{2}\left(n \ln(2\pi) + n \ln \hat{\sigma}^2_{\text{MLE}} + 2 \sum_{i=1}^n \ln C_{ii} + n\right),
 \end{equation}
 from which the Bayesian Information Criterion follows for a kernel tree $T$ with $p$ free parameters:
 \begin{equation}
 \label{eq:bic}
-\mathrm{BIC}(T) = -2 \ln \hat{p}(y \mid X, \hat{\theta}, \hat{w}, T) + p \ln n.
+\mathrm{BIC}(T) = -2 \ln \hat{p}(y \mid X, \hat{\theta}, \hat{\omega}, T) + p \ln n.
 \end{equation}
 When modeling positive multiplicative series in log-space ($z_i = \ln y_i$, as on airline traffic), we add the change-of-variables Jacobian $-\sum_{i=1}^n z_i$ to \eqnref{eq:logml_smt}, report the log-normal median $\hat{y} = \exp(\mu)$ and exact 95\% predictive interval $[\exp(\mu - 1.96 s), \exp(\mu + 1.96 s)]$, and evaluate test calibration via the exact log-normal NLPD, $\frac{1}{n_{\text{te}}}\sum_i [\tfrac{1}{2}\ln(2\pi s_i^2) + \ln y_i + (\ln y_i - \mu_i)^2 / (2 s_i^2)]$. For zero-mean scikit-learn GPs, \eqnref{eq:cvloo} reduces to the standard identity $e_i^{\text{LOO}} = \sigma_y \alpha_i / (K^{-1})_{ii}$~\cite{rasmussen2006gpml}. Automated unit tests in \texttt{tests/test\_math.py} verify \eqnref{eq:cvloo} and \eqnref{eq:logml_smt} against brute-force leave-one-out refits and direct multivariate normal densities to $< 10^{-11}$.
 
-\subsection{Identifiable Weighted Trees, Spectral Mixtures, and Changepoints}
+\subsection{Renormalized Weighted ANOVA Trees, Spectral Mixtures, and Changepoints}
 \label{sec:kernels}
 
-Sums and products of positive semi-definite (PSD) kernels preserve positive semi-definiteness~\cite{rasmussen2006gpml,roustant2020group}. Rather than imposing an explicit $L_0$ sparsity penalty, we bound candidate complexity structurally via maximum additive width $W_{\max}$ and maximum multiplicative depth $D_{\max}$. Each additive tree takes the identifiable convex-weighted form:
+Sums and products of positive semi-definite (PSD) kernels preserve positive semi-definiteness~\cite{rasmussen2006gpml,roustant2020group,durrande2012additive}. In Kriging formulations such as SMT, the covariance splits into a process variance $\sigma^2 > 0$ and a unit-diagonal correlation kernel $R_T(d) \in [-1, 1]$. Any arbitrary positive-weighted combination of additive main effects and multiplicative interactions across coordinate subsets $S_{j,\ell} \subseteq \{1, \dots, d\}$, such as $K_{\text{raw}} = \omega_1 k_1(d_1) k_2(d_2) + \omega_2 k_1(d_1) + \omega_3 k_3(d_3) + \dots$, therefore requires global renormalization to serve as a valid correlation kernel. Rather than imposing an explicit $L_0$ sparsity penalty, we bound candidate complexity structurally via maximum additive width $W_{\max}$ and maximum multiplicative depth $D_{\max}$, writing each correlation tree as an identifiable convex combination:
 \begin{equation}
 \label{eq:weighted_tree}
-K_T(d) = \frac{B_1(d) + \sum_{j=2}^{M} w_j B_j(d)}{1 + \sum_{j=2}^{M} w_j},
-\qquad B_j(d) = \prod_{\ell=1}^{D_j} K_{j,\ell}(d),
-\qquad w_j > 0,\quad 1 \le M \le W_{\max},\quad 1 \le D_j \le D_{\max}.
+R_T(d) = \frac{\sum_{j=1}^{M} \omega_j B_j(d)}{\sum_{j=1}^{M} \omega_j}
+= \sum_{j=1}^{M} \tilde{\omega}_j B_j(d),
+\qquad B_j(d) = \prod_{\ell=1}^{D_j} k_{j,\ell}(d_{S_{j,\ell}}),
+\qquad \tilde{\omega}_j = \frac{\omega_j}{\sum_{r=1}^M \omega_r},
 \end{equation}
-Fixing $w_1 = 1$ eliminates the scale-invariance redundancy of optimizing all $M$ unnormalized weights simultaneously, removing a flat direction for SMT's derivative-free COBYLA optimizer and ensuring BIC counts the exact $M - 1$ free branch-weight parameters while maintaining $K_T(0) = 1$.
+with $\omega_1 = 1$, $\omega_j > 0$ for $j \ge 2$, $1 \le M \le W_{\max}$, and $1 \le D_j \le D_{\max}$.
+
+\begin{proposition}[PSD Preservation and ${[-1, 1]}$ Correlation Bounds for Weighted ANOVA Trees]
+\label{prop:anova_norm}
+Let every elementary leaf $k_{j,\ell}$ be a stationary PSD correlation kernel on $\R^{|S_{j,\ell}|}$ satisfying $k_{j,\ell}(0) = 1$ (hence $k_{j,\ell}(d_{S_{j,\ell}}) \in [-1, 1]$, including oscillatory spectral kernels that take negative values). Then for any arbitrary combination of branch subsets $\{S_{j,\ell}\}$ and strictly positive weights $\omega = (1, \omega_2, \dots, \omega_M)$:
+\begin{enumerate}
+    \item $R_T$ in \eqnref{eq:weighted_tree} is positive semi-definite on $\R^d \times \R^d$;
+    \item $R_T(0) = 1$ and $R_T(d) \in [-1, 1]$ for all $d \in \R^d$;
+    \item Fixing $\omega_1 = 1$ removes global scale invariance ($\omega \mapsto c\omega$, $c > 0$), yielding exactly $M - 1$ identifiable branch-weight parameters optimized jointly with leaf hyperparameters $\theta$.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+Each product branch $B_j(d) = \prod_{\ell=1}^{D_j} k_{j,\ell}(d_{S_{j,\ell}})$ is PSD by the Schur product theorem, satisfies $B_j(0) = 1$, and by Cauchy--Schwarz obeys $|B_j(d)| \le \sqrt{B_j(0)B_j(0)} = 1$. Since $\tilde{\omega}_j > 0$ and $\sum_{j=1}^M \tilde{\omega}_j = 1$, $R_T = \sum_{j=1}^M \tilde{\omega}_j B_j$ is a convex combination of PSD correlation kernels, hence PSD with $R_T(0) = \sum_j \tilde{\omega}_j = 1$ and $|R_T(d)| \le \sum_j \tilde{\omega}_j |B_j(d)| \le 1$. Any positive weight vector $\omega'$ maps uniquely to $(\omega'_2/\omega'_1, \dots, \omega'_M/\omega'_1)$ under normalization, giving $M-1$ free degrees of freedom.
+\end{proof}
+
+As a special case of \eqnref{eq:weighted_tree}, slicing input lag columns via our native SMT wrapper \texttt{SmtDimKernel} recovers the normalized functional ANOVA correlation kernel~\cite{durrande2012additive}:
+\begin{equation}
+\label{eq:anova_smt}
+R_{\text{ANOVA}}(d) = \frac{\sum_{p=1}^{d} \omega_p\, k_p(d_p) + \sum_{1 \le p < q \le d} \omega_{p,q}\, k_{p,q}^{(1)}(d_p)\, k_{p,q}^{(2)}(d_q)}{\sum_{p=1}^{d} \omega_p + \sum_{1 \le p < q \le d} \omega_{p,q}} \in [-1, 1],
+\end{equation}
+whose learned normalized weights $\tilde{\omega}$ act directly as interpretable variance-share indicators for main effects and pairwise interactions inside SMT \texttt{KRG}. By contrast, for non-stationary amplitude-modulated kernels such as exponential envelopes ($k(t, t') = e^{\pm\lambda(t+t')}$), diagonal correlation normalization $K(t, t')/\sqrt{K(t, t)K(t', t')}$ would cancel the envelope completely; hence non-stationary trees operate directly on the covariance scale $\sum_j \sigma_j^2 B_j(t, t')$ in our scikit-learn backend.
 
 Our SMT leaf vocabulary combines \texttt{SE}, \texttt{M32}, \texttt{M52}, and periodic \texttt{PER} (\texttt{SquarSinExp}) with two native SMT subclasses:
 \begin{itemize}
@@ -161,7 +183,7 @@ To avoid genotype bloat and prevent expert-seed bias, we introduce two key safeg
 \small
 \begin{algorithmic}[1]
 \Require Training set $(X, y)$, bounds $(W_{\max}, D_{\max})$, budget $B$, leaf vocabulary $\mathcal{V}$, changepoint flag
-\State Extract top-$k$ dominant angular frequencies $\{\omega_1, \dots, \omega_k\}$ from the detrended FFT periodogram
+\State Extract top-$k$ dominant angular frequencies $\{\nu_1, \dots, \nu_k\}$ from the detrended FFT periodogram
 \State Initialize archive $\mathcal{A} \gets \emptyset$ and elementary depth-1 leaf seeds $\mathcal{T}_0$ (no composite seeds)
 \For{each evaluation $b = 1, \dots, B$}
     \If{$b \le |\mathcal{T}_0|$}
@@ -170,7 +192,7 @@ To avoid genotype bloat and prevent expert-seed bias, we introduce two key safeg
         \State Sample parent elite(s) from $\mathcal{A}$; apply bounded mutation or additive/multiplicative/CP crossover
         \State $T \gets \mathrm{simplify\_tree}(T)$ (skip if canonical string already evaluated)
     \EndIf
-    \State \textbf{Inner MLE:} Fit $(w^*, \theta^*)$; compute exact $\mathrm{BIC}(T)$ (\eqnref{eq:bic}) and exact $\mathrm{CVLOO}(T)$ (\eqnref{eq:cvloo})
+    \State \textbf{Inner MLE:} Fit $(\omega^*, \theta^*)$; compute exact $\mathrm{BIC}(T)$ (\eqnref{eq:bic}) and exact $\mathrm{CVLOO}(T)$ (\eqnref{eq:cvloo})
     \State Map $T$ to niche $(L(T), \text{smoothness}(T))$; replace $\mathcal{A}[L, c]$ if empty or $\mathrm{BIC}(T)$ improves
 \EndFor
 \State \Return Archive $\mathcal{A}$, BIC--CVLOO Pareto front $\mathcal{P}(\mathcal{A})$, best-BIC elite $T_{\text{BIC}}^*$, best-CVLOO elite $T_{\text{LOO}}^*$
@@ -379,7 +401,7 @@ To test this hypothesis directly, \tabref{tab:crossover} compares additive-only 
 \end{tabular}
 \end{table}
 
-\subsection{Physical Posterior Decomposition and 2D Spatio-Temporal HALE ANOVA}
+\subsection{Physical Decomposition and Multidimensional Weighted ANOVA}
 \label{sec:decomp_2d}
 
 \figref{fig:decomp} illustrates the exact posterior component decomposition (\eqnref{eq:decomp}, reconstruction error $< 3.2\times 10^{-11}$) on zero-trend Mauna Loa CO$_2$ (separating the long-term secular rise, the annual seasonal cycle, and medium-term anomalies in the spirit of~\cite{rasmussen2024climate}) and on the HALE full gust transient (separating the pre-changepoint forced $1-\cos$ gust for $t < 2.96$ from the post-changepoint damped ringdown for $t > 2.96$).
@@ -391,7 +413,33 @@ To test this hypothesis directly, \tabref{tab:crossover} compares additive-only 
 \label{fig:decomp}
 \end{figure}
 
-Extending beyond 1D time series, we evaluate a \textbf{joint 2D spatio-temporal HALE wing surrogate} $y(t, z)$ predicting vertical displacement across time $t$ and three spanwise wing stations ($z \in \{0.25\text{ inboard},\, 0.50\text{ midspan},\, 1.00\text{ wingtip}\}$, 171 train / 186 test points across Episode~0). As reported in \tabref{tab:hale_2d} and \figref{fig:hale_2d}, pairing our temporal changepoint kernel with a spanwise \texttt{SE} factor via \texttt{DimKernel} yields a \textbf{1.8$\times$ reduction in test RMSE} (0.0656 vs.\ 0.1175), a \textbf{2.1$\times$ improvement in Interval Score} (0.920 vs.\ 1.935), and a \textbf{128-point BIC gain} over both isotropic and separable stationary 2D baselines.
+To validate Proposition~\ref{prop:anova_norm} and \eqnref{eq:anova_smt} in native SMT \texttt{KRG} for $d > 1$, we benchmark our renormalized weighted ANOVA kernel ($R_{\text{ANOVA}}(d) \in [-1, 1]$) on the classic 3D Ishigami function $f(x) = \sin(x_1) + 7\sin^2(x_2) + 0.1 x_3^4 \sin(x_1)$ over $[-\pi, \pi]^3$ ($n_{\text{train}} = 80$ Latin-hypercube samples, $n_{\text{test}} = 1000$, 3 seeds). Because $f(x) = (1 + 0.1 x_3^4)\sin(x_1) + 7\sin^2(x_2)$ decomposes cleanly into a bivariate block $(x_1, x_3)$ plus a univariate main effect $x_2$, \tabref{tab:ishigami} and \figref{fig:ishigami} show that the 6-term renormalized weighted ANOVA kernel cuts median test RMSE by \textbf{17.3$\times$} over standard SMT product Kriging (0.081 vs.\ 1.396, $R^2 = 0.9995$), while automatically driving the spurious interaction $\tilde{\omega}_{12}$ to $0.000$ and concentrating $90.2\%$ of the normalized weight onto $x_1 x_3$ ($0.716 \pm 0.054$) and $x_2$ ($0.186 \pm 0.073$). Pruning terms with $\tilde{\omega}_j < 0.05$ recovers the sparse functional structure, further lowering RMSE to \textbf{0.059} (\textbf{23.5$\times$ reduction}, $R^2 = 0.9998$, and a \textbf{53$\times$ reduction} in $\mathrm{IS}_{95}$ from 6.385 to 0.120).
+
+\begin{table}[tbp]
+\centering
+\caption{Native SMT \texttt{KRG} renormalized weighted ANOVA ($R_T(d) \in [-1, 1]$) on 3D Ishigami ($n_{\text{train}}=80$, $n_{\text{test}}=1000$, median across 3 seeds, \texttt{experiments/exp\_smt\_anova.py}).}
+\label{tab:ishigami}
+\footnotesize
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Native SMT Correlation Kernel} & \textbf{BIC} & \textbf{CVLOO RMSE} & \textbf{Test RMSE} & $\mathbf{R^2}$ & $\mathbf{cov_{95}}$ & $\mathbf{IS_{95}}$ \\
+\midrule
+Product \texttt{SE} ($k_1 k_2 k_3$) & 360.8 & 1.4631 & 1.3958 & 0.8576 & 0.920 & 6.385 \\
+Additive ANOVA (3 main effects) & 468.8 & 2.0235 & 1.8616 & 0.7300 & 0.611 & 20.031 \\
+Weighted 2nd-Order ANOVA (6 terms) & 145.5 & 0.0877 & 0.0807 & 0.9995 & 0.885 & 0.136 \\
+\textbf{Pruned Sparse ANOVA ($\tilde{\omega}_j \ge 0.05$)} & \textbf{84.2} & \textbf{0.0601} & \textbf{0.0593} & \textbf{0.9998} & \textbf{0.933} & \textbf{0.120} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/fig_smt_anova_ishigami.png}
+\caption{Native SMT renormalized weighted ANOVA on 3D Ishigami. Left: learned normalized branch weights $\tilde{\omega}_j$ (mean $\pm$ std across 3 seeds) concentrate on the active physical blocks $(x_1 x_3)$ and $(x_2)$ while driving spurious interactions to zero. Right: 23.5$\times$ reduction in test RMSE over standard SMT product Kriging.}
+\label{fig:ishigami}
+\end{figure}
+
+Extending to aerospace structural dynamics in $d > 1$, we next evaluate a \textbf{joint 2D spatio-temporal HALE wing surrogate} $y(t, z)$ predicting vertical displacement across time $t$ and three spanwise wing stations ($z \in \{0.25\text{ inboard},\, 0.50\text{ midspan},\, 1.00\text{ wingtip}\}$, 171 train / 186 test points across Episode~0). As reported in \tabref{tab:hale_2d} and \figref{fig:hale_2d}, pairing our temporal changepoint kernel with a spanwise \texttt{SE} factor via \texttt{DimKernel} yields a \textbf{1.8$\times$ reduction in test RMSE} (0.0656 vs.\ 0.1175), a \textbf{2.1$\times$ improvement in Interval Score} (0.920 vs.\ 1.935), and a \textbf{128-point BIC gain} over both isotropic and separable stationary 2D baselines.
 
 \begin{table}[tbp]
 \centering
@@ -466,7 +514,7 @@ Our experiments deliberately removed composite expert seeds and exposed both cle
 \section{Conclusion}
 \label{sec:conclusion}
 
-We presented a modular bilevel kernel-cooking framework combining identifiable weighted expression trees, native SMT spectral mixture and rational quadratic kernels, analytic-gradient exponential envelopes and sigmoidal changepoints, exact profile log-ML and Dubrule analytical CVLOO, additive posterior decomposition, and elementary-seeded 2D MAP-Elites search. Across eight 1D benchmarks, 5-seed comparisons against CKS-Greedy and Random Search, a 2D spatio-temporal HALE wing ANOVA study, and closed-loop progressive Bayesian optimization, our results show that (i)~cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys where greedy search stalls (5/5 exact recovery and $18\times$ RMSE reduction on damped flutter), (ii)~evolutionary search discovers calibrated physical structures on real HALE ringdown ($0.060$ RMSE, 100\% coverage), (iii)~2D Changepoint ANOVA nearly halves multi-station HALE wing extrapolation error ($0.066$ vs.\ $0.118$), and (iv)~progressive complexity control accelerates multimodal Bayesian optimization while avoiding small-sample overfitting.
+We presented a modular bilevel kernel-cooking framework combining renormalized identifiable weighted ANOVA trees ($R_T(d) \in [-1, 1]$), native SMT spectral mixture and rational quadratic kernels, analytic-gradient exponential envelopes and sigmoidal changepoints, exact profile log-ML and Dubrule analytical CVLOO, additive posterior decomposition, and elementary-seeded 2D MAP-Elites search. Across eight 1D benchmarks, 5-seed comparisons against CKS-Greedy and Random Search, native SMT 3D Ishigami ANOVA, a 2D spatio-temporal HALE wing ANOVA study, and closed-loop progressive Bayesian optimization, our results show that (i)~cross-niche multiplicative recombination enables MAP-Elites to cross epistatic valleys where greedy search stalls (5/5 exact recovery and $18\times$ RMSE reduction on damped flutter), (ii)~evolutionary search discovers calibrated physical structures on real HALE ringdown ($0.060$ RMSE, 100\% coverage), (iii)~renormalized weighted ANOVA cuts 3D Ishigami RMSE by $23.5\times$ in native SMT ($0.059$ vs.\ $1.396$) while 2D Changepoint ANOVA nearly halves multi-station HALE wing extrapolation error ($0.066$ vs.\ $0.118$), and (iv)~progressive complexity control accelerates multimodal Bayesian optimization while avoiding small-sample overfitting.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section*{Acknowledgments}
