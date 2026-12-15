@@ -12,7 +12,7 @@ Paul Saves (1, 2), Giorgia Nadizar (1), Joseph Morlier (3)
 AFFILIATIONS:
 1: IRIT, UMR 5505 CNRS, Université de Toulouse / Université Toulouse Capitole, Toulouse, France
 2: UMMISCO, IRD, Sorbonne Université, Paris, France
-3: ICA, ISAE-SUPAERO, Université de Toulouse, CNRS, INSA, Mines Albi, Toulouse, France
+3: Université de Toulouse, ISAE-SUPAERO, Toulouse, France
 
 KEYWORDS:
 Gaussian processes, Kernel composition, Symbolic regression, MAP-Elites, Spectral mixture kernels, Changepoint kernels, Aeroelastic flutter, Bayesian optimization, Surrogate Modeling Toolbox (SMT)
