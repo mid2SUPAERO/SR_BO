@@ -8,12 +8,13 @@ Also re-renders a crisp, non-overlapping 2D MAP-Elites archive heatmap (`fig_map
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import sys
 import time
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -47,7 +48,10 @@ def _compact_label(tree_str: str) -> str:
 def render_clean_archive_heatmap() -> None:
     """Re-render crisp 2D MAP-Elites archive heatmaps with high-contrast legible labels."""
     panels = [
-        ("map_elites_archive_damped_flutter_damped.csv", "Damped Flutter Archive (BIC)"),
+        (
+            "map_elites_archive_damped_flutter_damped.csv",
+            "Damped Flutter Archive (BIC)",
+        ),
         ("map_elites_archive_hale_wingtip_ep0.csv", "HALE Full Gust Archive (BIC)"),
     ]
     fig, axes = plt.subplots(1, 2, figsize=(12.0, 4.4))
@@ -55,7 +59,9 @@ def render_clean_archive_heatmap() -> None:
         adf = pd.read_csv(RESULTS_DIR / fname)
         max_leaves = 6
         grid_mat = np.full((len(SMOOTHNESS_CLASSES), max_leaves), np.nan)
-        labels_mat = [["" for _ in range(max_leaves)] for _ in range(len(SMOOTHNESS_CLASSES))]
+        labels_mat = [
+            ["" for _ in range(max_leaves)] for _ in range(len(SMOOTHNESS_CLASSES))
+        ]
 
         # Recompute BIC-CVLOO Pareto front on archive rows
         pareto_idx = set()
@@ -97,13 +103,27 @@ def render_clean_archive_heatmap() -> None:
             for j in range(max_leaves):
                 if np.isfinite(grid_mat[i, j]):
                     # viridis_r: low value (vmin) = bright yellow -> dark text; high value (vmax) = dark purple -> white text
-                    norm_v = np.clip((grid_mat[i, j] - vmin) / max(vmax - vmin, 1e-9), 0.0, 1.0)
+                    norm_v = np.clip(
+                        (grid_mat[i, j] - vmin) / max(vmax - vmin, 1e-9), 0.0, 1.0
+                    )
                     txt_col = "black" if norm_v < 0.55 else "white"
-                    ax.text(j, i, labels_mat[i][j], ha="center", va="center", fontsize=5.6, color=txt_col, fontweight="bold" if "*" in labels_mat[i][j] else "normal")
+                    ax.text(
+                        j,
+                        i,
+                        labels_mat[i][j],
+                        ha="center",
+                        va="center",
+                        fontsize=5.6,
+                        color=txt_col,
+                        fontweight="bold" if "*" in labels_mat[i][j] else "normal",
+                    )
 
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="BIC (lower is better)")
 
-    fig.suptitle("Illuminated 2D MAP-Elites Kernel Archives (* denotes BIC-CVLOO Pareto Elite)", fontsize=11.5)
+    fig.suptitle(
+        "Illuminated 2D MAP-Elites Kernel Archives (* denotes BIC-CVLOO Pareto Elite)",
+        fontsize=11.5,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_map_elites_archive.png", dpi=180)
     plt.close(fig)
@@ -117,7 +137,10 @@ def run_crossover_ablation() -> None:
     t0 = time.time()
     for cname in ("damped_flutter_damped", "damped_flutter_growth"):
         case = load_dataset(cname)
-        for mode_label, allow_mul in [("MAP-Elites (add-only)", False), ("MAP-Elites (add+mul)", True)]:
+        for mode_label, allow_mul in [
+            ("MAP-Elites (add-only)", False),
+            ("MAP-Elites (add+mul)", True),
+        ]:
             bics, rmses, hits = [], [], 0
             for sd in seeds:
                 res = map_elites_kernel_cooking(
@@ -137,7 +160,9 @@ def run_crossover_ablation() -> None:
                 met = regression_metrics(case.y_test, mu, lo, hi, std=std)
                 bics.append(res.best_bic.bic)
                 rmses.append(met["RMSE"])
-                target_tag = "EXPD*PER" if "damped" in cname.split("_")[-1] else "EXPG*PER"
+                target_tag = (
+                    "EXPD*PER" if "damped" in cname.split("_")[-1] else "EXPG*PER"
+                )
                 if target_tag in res.best_bic.tree_label:
                     hits += 1
             rows.append(
@@ -145,9 +170,13 @@ def run_crossover_ablation() -> None:
                     "case": cname,
                     "variant": mode_label,
                     "BIC_med": round(float(np.median(bics)), 2),
-                    "BIC_iqr": round(float(np.percentile(bics, 75) - np.percentile(bics, 25)), 2),
+                    "BIC_iqr": round(
+                        float(np.percentile(bics, 75) - np.percentile(bics, 25)), 2
+                    ),
                     "RMSE_med": round(float(np.median(rmses)), 4),
-                    "RMSE_iqr": round(float(np.percentile(rmses, 75) - np.percentile(rmses, 25)), 4),
+                    "RMSE_iqr": round(
+                        float(np.percentile(rmses, 75) - np.percentile(rmses, 25)), 4
+                    ),
                     "exact_recovery_rate": f"{hits}/{len(seeds)}",
                 }
             )

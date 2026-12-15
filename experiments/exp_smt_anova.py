@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import contextlib
 import io
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -65,7 +66,10 @@ def _fit_smt(corr, X_tr: np.ndarray, y_tr: np.ndarray, n_start: int = 3) -> KRG:
         nugget=1e-8,
     )
     sm.set_training_values(X_tr, y_tr)
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
         sm.train()
     return sm
 
@@ -76,7 +80,14 @@ def main() -> None:
     seeds = (0, 1, 2)
     branch_names_full = ["x1", "x2", "x3", "x1*x2", "x1*x3", "x2*x3"]
     # True analytical Sobol variance shares of Ishigami (a=7, b=0.1)
-    true_sobol = {"x1": 0.3139, "x2": 0.4424, "x3": 0.0000, "x1*x2": 0.0000, "x1*x3": 0.2437, "x2*x3": 0.0000}
+    true_sobol = {
+        "x1": 0.3139,
+        "x2": 0.4424,
+        "x3": 0.0000,
+        "x1*x2": 0.0000,
+        "x1*x3": 0.2437,
+        "x2*x3": 0.0000,
+    }
 
     t0 = time.time()
     rows = []
@@ -111,7 +122,9 @@ def main() -> None:
             sm = _fit_smt(kern, X_tr, y_tr, n_start=3)
             mu = sm.predict_values(X_te).ravel()
             std = np.sqrt(np.maximum(sm.predict_variances(X_te).ravel(), 1e-12))
-            met = regression_metrics(y_te, mu, mu - 1.96 * std, mu + 1.96 * std, std=std)
+            met = regression_metrics(
+                y_te, mu, mu - 1.96 * std, mu + 1.96 * std, std=std
+            )
             lml = exact_log_ml_smt(sm)
             bic = -2.0 * lml + (n_th + 2) * np.log(n_train)
             loo = exact_cvloo_smt(sm)
@@ -119,7 +132,10 @@ def main() -> None:
             # Verify correlation bounds [-1, 1] on training lags
             d_tr = np.abs(sm.D)
             r_vals = kern(d_tr)
-            assert float(r_vals.min()) >= -1.0 - 1e-10 and float(r_vals.max()) <= 1.0 + 1e-10
+            assert (
+                float(r_vals.min()) >= -1.0 - 1e-10
+                and float(r_vals.max()) <= 1.0 + 1e-10
+            )
 
             w_str = (
                 [round(float(w), 4) for w in kern.normalized_weights]
@@ -151,20 +167,32 @@ def main() -> None:
         if not kept_idx:
             kept_idx = [int(np.argmax(w_vec))]
         kept_names = [branch_names_full[i] for i in kept_idx]
+
         # Rebuild fresh branches for the kept terms
         def _build_branch(name: str):
-            if name == "x1": return SmtDimKernel(SquarExp([0.5]), 0)
-            if name == "x2": return SmtDimKernel(SquarExp([0.5]), 1)
-            if name == "x3": return SmtDimKernel(SquarExp([0.5]), 2)
-            if name == "x1*x2": return SmtDimKernel(SquarExp([0.5]), 0) * SmtDimKernel(SquarExp([0.5]), 1)
-            if name == "x1*x3": return SmtDimKernel(SquarExp([0.5]), 0) * SmtDimKernel(SquarExp([0.5]), 2)
+            if name == "x1":
+                return SmtDimKernel(SquarExp([0.5]), 0)
+            if name == "x2":
+                return SmtDimKernel(SquarExp([0.5]), 1)
+            if name == "x3":
+                return SmtDimKernel(SquarExp([0.5]), 2)
+            if name == "x1*x2":
+                return SmtDimKernel(SquarExp([0.5]), 0) * SmtDimKernel(
+                    SquarExp([0.5]), 1
+                )
+            if name == "x1*x3":
+                return SmtDimKernel(SquarExp([0.5]), 0) * SmtDimKernel(
+                    SquarExp([0.5]), 2
+                )
             return SmtDimKernel(SquarExp([0.5]), 1) * SmtDimKernel(SquarExp([0.5]), 2)
 
         k_sparse = WeightedSum([_build_branch(nm) for nm in kept_names])
         sm_sp = _fit_smt(k_sparse, X_tr, y_tr, n_start=3)
         mu_s = sm_sp.predict_values(X_te).ravel()
         std_s = np.sqrt(np.maximum(sm_sp.predict_variances(X_te).ravel(), 1e-12))
-        met_s = regression_metrics(y_te, mu_s, mu_s - 1.96 * std_s, mu_s + 1.96 * std_s, std=std_s)
+        met_s = regression_metrics(
+            y_te, mu_s, mu_s - 1.96 * std_s, mu_s + 1.96 * std_s, std=std_s
+        )
         lml_s = exact_log_ml_smt(sm_sp)
         n_p_s = int(k_sparse.theta.size) + 2
         bic_s = -2.0 * lml_s + n_p_s * np.log(n_train)
@@ -180,7 +208,10 @@ def main() -> None:
                 "test_R2": round(met_s["R2"], 4),
                 "cov95": round(met_s["cov95"], 4),
                 "IS95": round(met_s["IS95"], 4),
-                "weights": {nm: round(float(wv), 4) for nm, wv in zip(kept_names, k_sparse.normalized_weights)},
+                "weights": {
+                    nm: round(float(wv), 4)
+                    for nm, wv in zip(kept_names, k_sparse.normalized_weights)
+                },
             }
         )
 
@@ -193,7 +224,10 @@ def main() -> None:
             BIC_med=("BIC", "median"),
             CVLOO_med=("CVLOO_RMSE", "median"),
             RMSE_med=("test_RMSE", "median"),
-            RMSE_iqr=("test_RMSE", lambda v: float(np.percentile(v, 75) - np.percentile(v, 25))),
+            RMSE_iqr=(
+                "test_RMSE",
+                lambda v: float(np.percentile(v, 75) - np.percentile(v, 25)),
+            ),
             R2_med=("test_R2", "median"),
             cov95_med=("cov95", "median"),
             IS95_med=("IS95", "median"),
@@ -205,27 +239,57 @@ def main() -> None:
     w_arr = np.vstack(learned_w_full)
     w_mean = np.mean(w_arr, axis=0)
     w_std = np.std(w_arr, axis=0)
-    print(f"\nNative SMT 3D Ishigami ANOVA benchmark finished in {time.time() - t0:.1f}s")
+    print(
+        f"\nNative SMT 3D Ishigami ANOVA benchmark finished in {time.time() - t0:.1f}s"
+    )
     print(agg.to_string(index=False))
-    print("\nLearned normalized ANOVA weights omega_tilde (mean +/- std across 3 seeds) vs True Sobol:")
+    print(
+        "\nLearned normalized ANOVA weights omega_tilde (mean +/- std across 3 seeds) vs True Sobol:"
+    )
     for nm, wm, ws in zip(branch_names_full, w_mean, w_std):
-        print(f"  {nm:6s}: learned w_tilde = {wm:.3f} +/- {ws:.3f}  |  true Sobol S = {true_sobol[nm]:.4f}")
+        print(
+            f"  {nm:6s}: learned w_tilde = {wm:.3f} +/- {ws:.3f}  |  true Sobol S = {true_sobol[nm]:.4f}"
+        )
 
     # Plot 2-panel figure: Left = Learned normalized ANOVA weights vs True Sobol; Right = RMSE & IS95 comparison
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.1))
     x_pos = np.arange(len(branch_names_full))
     bw = 0.36
-    ax1.bar(x_pos - bw / 2, [true_sobol[nm] for nm in branch_names_full], bw, color="#2166ac", alpha=0.85, label="True Sobol variance share")
-    ax1.bar(x_pos + bw / 2, w_mean, bw, yerr=w_std, capsize=3, color="#1b9e77", alpha=0.85, label="Learned SMT $\\tilde{\\omega}_j$ (mean $\\pm$ std)")
+    ax1.bar(
+        x_pos - bw / 2,
+        [true_sobol[nm] for nm in branch_names_full],
+        bw,
+        color="#2166ac",
+        alpha=0.85,
+        label="True Sobol variance share",
+    )
+    ax1.bar(
+        x_pos + bw / 2,
+        w_mean,
+        bw,
+        yerr=w_std,
+        capsize=3,
+        color="#1b9e77",
+        alpha=0.85,
+        label="Learned SMT $\\tilde{\\omega}_j$ (mean $\\pm$ std)",
+    )
     ax1.set_xticks(x_pos)
     ax1.set_xticklabels(branch_names_full)
     ax1.set_ylabel("Normalized weight / variance share")
-    ax1.set_title("Learned Normalized ANOVA Weights $\\tilde{\\omega}_j$ vs. True Sobol", fontsize=10)
+    ax1.set_title(
+        "Learned Normalized ANOVA Weights $\\tilde{\\omega}_j$ vs. True Sobol",
+        fontsize=10,
+    )
     ax1.set_ylim(0.0, 0.92)
     ax1.legend(fontsize=8.2, loc="upper left", framealpha=0.92)
     ax1.grid(True, axis="y", alpha=0.25)
 
-    short_models = ["Product SE\n(k1*k2*k3)", "Additive\nANOVA (3)", "Weighted\nANOVA (6)", "Pruned Sparse\nANOVA"]
+    short_models = [
+        "Product SE\n(k1*k2*k3)",
+        "Additive\nANOVA (3)",
+        "Weighted\nANOVA (6)",
+        "Pruned Sparse\nANOVA",
+    ]
     m_order = [
         "Product SE (k1*k2*k3)",
         "Additive ANOVA (3 terms)",
@@ -234,9 +298,19 @@ def main() -> None:
     ]
     rmses = [float(agg.loc[agg["model"] == m, "RMSE_med"].iloc[0]) for m in m_order]
     cols = ["#d95f02", "#7570b3", "#1b9e77", "#2166ac"]
-    bars = ax2.bar(np.arange(len(short_models)), rmses, color=cols, alpha=0.88, width=0.55)
+    bars = ax2.bar(
+        np.arange(len(short_models)), rmses, color=cols, alpha=0.88, width=0.55
+    )
     for bar, val in zip(bars, rmses):
-        ax2.text(bar.get_x() + bar.get_width() / 2, val + 0.06, f"{val:.3f}", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2,
+            val + 0.06,
+            f"{val:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            fontweight="bold",
+        )
     ax2.set_xticks(np.arange(len(short_models)))
     ax2.set_xticklabels(short_models, fontsize=8.5)
     ax2.set_ylabel("Median Test RMSE (n_train=80, n_test=1000)")
@@ -244,7 +318,10 @@ def main() -> None:
     ax2.set_ylim(0, max(rmses) * 1.2)
     ax2.grid(True, axis="y", alpha=0.25)
 
-    fig.suptitle("Native SMT Renormalized Weighted ANOVA Correlation Kernel ($R_T(d) \\in [-1, 1]$)", fontsize=11.5)
+    fig.suptitle(
+        "Native SMT Renormalized Weighted ANOVA Correlation Kernel ($R_T(d) \\in [-1, 1]$)",
+        fontsize=11.5,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_smt_anova_ishigami.png", dpi=180)
     plt.close(fig)

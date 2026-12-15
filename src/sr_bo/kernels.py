@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import numpy as np
-from sklearn.gaussian_process.kernels import Hyperparameter, Kernel as SklearnKernel
-from smt.kernels import Kernel as SmtKernel, Matern32, Matern52, PowExp, SquarSinExp
+from sklearn.gaussian_process.kernels import Hyperparameter
+from sklearn.gaussian_process.kernels import Kernel as SklearnKernel
+from smt.kernels import Kernel as SmtKernel
+from smt.kernels import Matern32, Matern52, PowExp, SquarSinExp
 
 
 def period_theta(X: np.ndarray, period: float) -> float:
@@ -69,7 +71,9 @@ class RatQuad(SmtKernel):
         n = self.theta.shape[0]
         alpha = np.maximum(self.theta[: n // 2], 1e-6)
         scale = np.maximum(self.theta[n // 2 :], 1e-6)
-        r = (1.0 + np.sum(d**2, axis=1, keepdims=True) / (2.0 * alpha * scale)) ** (-alpha)
+        r = (1.0 + np.sum(d**2, axis=1, keepdims=True) / (2.0 * alpha * scale)) ** (
+            -alpha
+        )
         return np.atleast_2d(r).reshape(-1, 1)
 
 
@@ -101,12 +105,16 @@ class SpectralMixture(SmtKernel):
         super().__init__(arr)
 
     @classmethod
-    def from_periodogram(cls, X: np.ndarray, y: np.ndarray, n_components: int = 2) -> "SpectralMixture":
+    def from_periodogram(
+        cls, X: np.ndarray, y: np.ndarray, n_components: int = 2
+    ) -> SpectralMixture:
         """Initialize spectral mixture frequencies from the detrended FFT periodogram (1D)."""
         X_arr = np.asarray(X, dtype=float)
         n_dims = 1 if X_arr.ndim == 1 else X_arr.shape[1]
         std_x = max(float(np.std(X_arr[:, 0] if n_dims > 1 else X_arr)), 1e-6)
-        omegas = spectral_period_hints(X_arr[:, 0] if n_dims > 1 else X_arr, y, k=n_components)
+        omegas = spectral_period_hints(
+            X_arr[:, 0] if n_dims > 1 else X_arr, y, k=n_components
+        )
         mus_1d = [max(w * std_x / (2.0 * np.pi), 1e-3) for w in omegas]
         while len(mus_1d) < n_components:
             mus_1d.append(0.05 * (len(mus_1d) + 1))
@@ -127,7 +135,7 @@ class SpectralMixture(SmtKernel):
             v = th[q : 2 * q]
             mu = th[2 * q : 3 * q]
             d_sq = d_arr[:, :1] ** 2  # (N, 1)
-            d_lin = d_arr[:, :1]      # (N, 1)
+            d_lin = d_arr[:, :1]  # (N, 1)
             gauss = np.exp(-2.0 * (np.pi**2) * d_sq * v[None, :])
             osc = np.cos(2.0 * np.pi * d_lin * mu[None, :])
             comp = gauss * osc
@@ -172,7 +180,9 @@ class SmtDimKernel(SmtKernel):
 
     def __init__(self, base_kernel: SmtKernel, dims: int | tuple[int, ...]):
         self.base_kernel = base_kernel
-        self.dims = (int(dims),) if isinstance(dims, int) else tuple(int(i) for i in dims)
+        self.dims = (
+            (int(dims),) if isinstance(dims, int) else tuple(int(i) for i in dims)
+        )
         super().__init__(np.atleast_1d(np.asarray(base_kernel.theta, dtype=float)))
 
     @property
@@ -208,7 +218,9 @@ def build_smt_anova_kernel(
     if include_interactions and n_dims >= 2:
         for p in range(n_dims):
             for q in range(p + 1, n_dims):
-                b_pq = SmtDimKernel(make_base(p), dims=p) * SmtDimKernel(make_base(q), dims=q)
+                b_pq = SmtDimKernel(make_base(p), dims=p) * SmtDimKernel(
+                    make_base(q), dims=q
+                )
                 branches.append(b_pq)
     return WeightedSum(branches)
 
@@ -237,7 +249,9 @@ class WeightedSum(SmtKernel):
             w_arr = np.maximum(np.asarray(weights, dtype=float).ravel(), 1e-6)
             if w_arr.size != m:
                 raise ValueError(f"Expected {m} weights, got {w_arr.size}")
-            self._free_weights = (w_arr[1:] / w_arr[0]) if m > 1 else np.empty(0, dtype=float)
+            self._free_weights = (
+                (w_arr[1:] / w_arr[0]) if m > 1 else np.empty(0, dtype=float)
+            )
         super().__init__(self._pack_theta())
 
     def _pack_theta(self) -> np.ndarray:
@@ -468,7 +482,11 @@ class ChangepointKernel(SklearnKernel):
                     grads.append(A[:, :, None] * dK1)
                 if dK2.shape[2] > 0:
                     grads.append(B[:, :, None] * dK2)
-                dK = np.concatenate(grads, axis=2) if grads else np.empty((X.shape[0], X.shape[0], 0))
+                dK = (
+                    np.concatenate(grads, axis=2)
+                    if grads
+                    else np.empty((X.shape[0], X.shape[0], 0))
+                )
                 return K, dK
             return A * self.k1(X) + B * self.k2(X)
 
@@ -479,7 +497,9 @@ class ChangepointKernel(SklearnKernel):
         b_y = self._sigmoid(Y)
         a_x = 1.0 - b_x
         a_y = 1.0 - b_y
-        return (a_x[:, None] * a_y[None, :]) * self.k1(X, Y) + (b_x[:, None] * b_y[None, :]) * self.k2(X, Y)
+        return (a_x[:, None] * a_y[None, :]) * self.k1(X, Y) + (
+            b_x[:, None] * b_y[None, :]
+        ) * self.k2(X, Y)
 
     def diag(self, X):
         X = np.atleast_2d(X)
@@ -504,7 +524,9 @@ class DimKernel(SklearnKernel):
     @property
     def hyperparameters(self):
         return [
-            Hyperparameter(f"base__{hp.name}", hp.value_type, hp.bounds, hp.n_elements, hp.fixed)
+            Hyperparameter(
+                f"base__{hp.name}", hp.value_type, hp.bounds, hp.n_elements, hp.fixed
+            )
             for hp in self.base_kernel.hyperparameters
         ]
 
@@ -544,7 +566,9 @@ def smt_product(leaves: list[SmtKernel]) -> SmtKernel:
     return acc
 
 
-def build_smt_leaf(name: str, params: dict, std_x: float, omegas: list[float]) -> SmtKernel:
+def build_smt_leaf(
+    name: str, params: dict, std_x: float, omegas: list[float]
+) -> SmtKernel:
     """Instantiate an elementary SMT correlation leaf from its symbolic spec."""
     if name == "SE":
         return PowExp([0.5])

@@ -52,21 +52,33 @@ def regression_metrics(
         ls = np.maximum(np.asarray(log_space_std, dtype=float).ravel(), 1e-12)
         ly = np.log(np.maximum(yt, 1e-12))
         out["NLPD"] = float(
-            np.mean(0.5 * np.log(2.0 * np.pi * ls**2) + ly + 0.5 * ((ly - lm) / ls) ** 2)
+            np.mean(
+                0.5 * np.log(2.0 * np.pi * ls**2) + ly + 0.5 * ((ly - lm) / ls) ** 2
+            )
         )
     elif std is not None:
         s = np.maximum(np.asarray(std, dtype=float).ravel(), 1e-12)
-        out["NLPD"] = float(np.mean(0.5 * np.log(2.0 * np.pi * s**2) + 0.5 * (err / s) ** 2))
+        out["NLPD"] = float(
+            np.mean(0.5 * np.log(2.0 * np.pi * s**2) + 0.5 * (err / s) ** 2)
+        )
     elif lo95 is not None and hi95 is not None:
-        s_approx = np.maximum((np.asarray(hi95).ravel() - np.asarray(lo95).ravel()) / (2.0 * 1.96), 1e-12)
-        out["NLPD"] = float(np.mean(0.5 * np.log(2.0 * np.pi * s_approx**2) + 0.5 * (err / s_approx) ** 2))
+        s_approx = np.maximum(
+            (np.asarray(hi95).ravel() - np.asarray(lo95).ravel()) / (2.0 * 1.96), 1e-12
+        )
+        out["NLPD"] = float(
+            np.mean(
+                0.5 * np.log(2.0 * np.pi * s_approx**2) + 0.5 * (err / s_approx) ** 2
+            )
+        )
     else:
         out["NLPD"] = float("nan")
 
     return out
 
 
-def exact_log_ml_smt(sm, log_transform: bool = False, y_log: np.ndarray | None = None) -> float:
+def exact_log_ml_smt(
+    sm, log_transform: bool = False, y_log: np.ndarray | None = None
+) -> float:
     """Exact Gaussian profile log marginal likelihood on raw y units from a fitted SMT KRG.
 
     SMT stores the Cholesky factor C (R = C C^T) and dual weights gamma = C^{-T} rho on
@@ -123,7 +135,9 @@ def exact_cvloo_smt(sm, y_target: np.ndarray | None = None) -> dict[str, float]:
         cvloo_rmse = float(np.sqrt(np.mean(e_loo**2)))
         cvloo_mae = float(np.mean(np.abs(e_loo)))
         cvloo_nlpd = float(
-            np.mean(0.5 * np.log(2.0 * np.pi * std_loo**2) + 0.5 * (e_loo / std_loo) ** 2)
+            np.mean(
+                0.5 * np.log(2.0 * np.pi * std_loo**2) + 0.5 * (e_loo / std_loo) ** 2
+            )
         )
         return {
             "CVLOO_RMSE": cvloo_rmse,
@@ -131,7 +145,11 @@ def exact_cvloo_smt(sm, y_target: np.ndarray | None = None) -> dict[str, float]:
             "CVLOO_NLPD": cvloo_nlpd,
         }
     except Exception:
-        return {"CVLOO_RMSE": float("inf"), "CVLOO_MAE": float("inf"), "CVLOO_NLPD": float("inf")}
+        return {
+            "CVLOO_RMSE": float("inf"),
+            "CVLOO_MAE": float("inf"),
+            "CVLOO_NLPD": float("inf"),
+        }
 
 
 def exact_cvloo_sklearn(gpr, y_train: np.ndarray) -> dict[str, float]:
@@ -153,8 +171,15 @@ def exact_cvloo_sklearn(gpr, y_train: np.ndarray) -> dict[str, float]:
             "CVLOO_RMSE": float(np.sqrt(np.mean(e_loo**2))),
             "CVLOO_MAE": float(np.mean(np.abs(e_loo))),
             "CVLOO_NLPD": float(
-                np.mean(0.5 * np.log(2.0 * np.pi * std_loo**2) + 0.5 * (e_loo / std_loo) ** 2)
+                np.mean(
+                    0.5 * np.log(2.0 * np.pi * std_loo**2)
+                    + 0.5 * (e_loo / std_loo) ** 2
+                )
             ),
         }
     except Exception:
-        return {"CVLOO_RMSE": float("inf"), "CVLOO_MAE": float("inf"), "CVLOO_NLPD": float("inf")}
+        return {
+            "CVLOO_RMSE": float("inf"),
+            "CVLOO_MAE": float("inf"),
+            "CVLOO_NLPD": float("inf"),
+        }

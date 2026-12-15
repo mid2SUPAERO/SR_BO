@@ -11,11 +11,12 @@ Saves `sr_bo_summary.csv` and `fig_sr_bo_regret.png` in `experiments/results/`.
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -36,8 +37,18 @@ RESULTS_DIR = REPO_ROOT / "experiments" / "results"
 def main() -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     problems = [
-        ("modulated_flutter", "Modulated Flutter Objective", modulated_flutter_objective, (0.0, 6.0)),
-        ("damped_cosine", "Multi-Frequency Damped Objective", damped_cosine_objective, (0.0, 5.0)),
+        (
+            "modulated_flutter",
+            "Modulated Flutter Objective",
+            modulated_flutter_objective,
+            (0.0, 6.0),
+        ),
+        (
+            "damped_cosine",
+            "Multi-Frequency Damped Objective",
+            damped_cosine_objective,
+            (0.0, 5.0),
+        ),
     ]
     strategies = [
         ("plain_bo", "Plain BO (SE + EI)", "#d95f02"),
@@ -53,7 +64,9 @@ def main() -> None:
 
     t0 = time.time()
     for pid, ptitle, func, bounds in problems:
-        print(f"\n=== Closed-Loop SR-BO: {ptitle} (5 seeds, n={n_init}->{n_init+n_iter}) ===")
+        print(
+            f"\n=== Closed-Loop SR-BO: {ptitle} (5 seeds, n={n_init}->{n_init + n_iter}) ==="
+        )
         for s_key, s_label, _ in strategies:
             reg_list, lv_list = [], []
             for sd in seeds:
@@ -99,7 +112,10 @@ def main() -> None:
         .agg(
             regret10_med=("mid_regret_10", "median"),
             final_regret_med=("final_regret", "median"),
-            final_regret_iqr=("final_regret", lambda v: float(np.percentile(v, 75) - np.percentile(v, 25))),
+            final_regret_iqr=(
+                "final_regret",
+                lambda v: float(np.percentile(v, 75) - np.percentile(v, 25)),
+            ),
             final_leaves_med=("final_leaves", "median"),
         )
         .reset_index()
@@ -109,7 +125,13 @@ def main() -> None:
     print(agg.to_string(index=False))
 
     # Plot 2x2: Top = Simple Regret (log scale), Bottom = Progressive kernel complexity L(T)
-    fig, axes = plt.subplots(2, 2, figsize=(11.5, 6.2), sharex="col", gridspec_kw={"height_ratios": [2.2, 1.0]})
+    fig, axes = plt.subplots(
+        2,
+        2,
+        figsize=(11.5, 6.2),
+        sharex="col",
+        gridspec_kw={"height_ratios": [2.2, 1.0]},
+    )
     n_grid = np.arange(n_init, n_init + n_iter + 1)
     n_step = np.arange(n_init, n_init + n_iter)
 
@@ -132,8 +154,22 @@ def main() -> None:
             ax_r.legend(fontsize=8.2, loc="lower left", framealpha=0.92)
 
         lv = leaves_store[pid]
-        ax_l.step(n_step, np.mean(lv, axis=0), where="post", color="#1b9e77", lw=2.0, label="Mean leaf count L(T)")
-        ax_l.fill_between(n_step, np.min(lv, axis=0), np.max(lv, axis=0), step="post", color="#1b9e77", alpha=0.18)
+        ax_l.step(
+            n_step,
+            np.mean(lv, axis=0),
+            where="post",
+            color="#1b9e77",
+            lw=2.0,
+            label="Mean leaf count L(T)",
+        )
+        ax_l.fill_between(
+            n_step,
+            np.min(lv, axis=0),
+            np.max(lv, axis=0),
+            step="post",
+            color="#1b9e77",
+            alpha=0.18,
+        )
         ax_l.axvline(11, color="0.5", ls=":", lw=1.0)
         ax_l.axvline(17, color="0.5", ls=":", lw=1.0)
         ax_l.set_xlabel("Total objective evaluations n")
@@ -142,7 +178,10 @@ def main() -> None:
         if col_idx == 0:
             ax_l.set_ylabel("Progressive L(T)")
 
-    fig.suptitle("Closed-Loop Progressive Kernel-Cooking Bayesian Optimization (5 Seeds, Median & IQR)", fontsize=11.5)
+    fig.suptitle(
+        "Closed-Loop Progressive Kernel-Cooking Bayesian Optimization (5 Seeds, Median & IQR)",
+        fontsize=11.5,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_sr_bo_regret.png", dpi=180)
     plt.close(fig)

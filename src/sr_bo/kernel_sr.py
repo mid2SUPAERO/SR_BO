@@ -16,23 +16,23 @@ Implements:
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass, field
 import io
 import warnings
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (
-    ConstantKernel as C,
+    RBF,
     DotProduct,
     ExpSineSquared,
     Matern,
-    RBF,
     RationalQuadratic,
     WhiteKernel,
 )
+from sklearn.gaussian_process.kernels import ConstantKernel as C
 from smt.surrogate_models import KRG
 
 from .datasets import TimeSeriesCase
@@ -172,7 +172,7 @@ def tree_canonical_str(tree: KernelTree) -> str:
     if is_cp:
         return f"CP({_format_branch(branches[0])} -> {_format_branch(branches[1])})"
     branch_strs = sorted(_format_branch(b) for b in branches)
-    return " + ".join(f"w{i+1}*{b}" for i, b in enumerate(branch_strs))
+    return " + ".join(f"w{i + 1}*{b}" for i, b in enumerate(branch_strs))
 
 
 def smoothness_class(tree: KernelTree) -> str:
@@ -196,7 +196,9 @@ def _build_sklearn_leaf(leaf: Leaf, omegas: list[float]):
     if name == "M32":
         return Matern(length_scale=1.0, nu=1.5, length_scale_bounds=(1e-2, 1e3))
     if name == "RQ":
-        return RationalQuadratic(length_scale=1.0, alpha=1.0, length_scale_bounds=(1e-2, 1e3))
+        return RationalQuadratic(
+            length_scale=1.0, alpha=1.0, length_scale_bounds=(1e-2, 1e3)
+        )
     if name == "LIN":
         return DotProduct(sigma_0=1.0, sigma_0_bounds=(1e-3, 1e3))
     if name == "PER":
@@ -257,7 +259,9 @@ def build_smt_kernel(tree: KernelTree, std_x: float, omegas: list[float]):
         raise ValueError("Changepoint trees require backend='sklearn'.")
     branch_kernels = []
     for branch in branches:
-        leaves = [build_smt_leaf(name, dict(params), std_x, omegas) for name, params in branch]
+        leaves = [
+            build_smt_leaf(name, dict(params), std_x, omegas) for name, params in branch
+        ]
         branch_kernels.append(smt_product(leaves))
     if len(branch_kernels) == 1:
         return branch_kernels[0]
@@ -298,7 +302,9 @@ class FittedKernelModel:
             std = np.maximum(np.asarray(std, dtype=float).ravel(), 1e-12)
         return mu, std
 
-    def predict(self, X_new: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def predict(
+        self, X_new: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Return (point_pred, std_approx, lo95, hi95) in original target units.
 
         Note: when log_transform=True, point_pred = exp(mu) is the log-normal median
@@ -349,11 +355,16 @@ def fit_weighted_tree_gp(
             eval_noise=True,
         )
         sm.set_training_values(X, yy)
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             sm.train()
 
         log_ml = exact_log_ml_smt(sm, log_transform=log_transform, y_log=yy)
-        n_params = n_th + poly_deg + 2  # identifiable kernel params + trend + sigma^2 + noise
+        n_params = (
+            n_th + poly_deg + 2
+        )  # identifiable kernel params + trend + sigma^2 + noise
         bic = float(-2.0 * log_ml + n_params * np.log(max(n, 2)))
         loo = exact_cvloo_smt(sm)
         weights = (
@@ -399,7 +410,7 @@ def fit_weighted_tree_gp(
             log_ml -= n * np.log(y_std_sk)
         if log_transform:
             log_ml -= float(np.sum(yy))
-        n_params = int(len(gpr.kernel_.theta)) + (1 if use_norm_y else 0)
+        n_params = len(gpr.kernel_.theta) + (1 if use_norm_y else 0)
         bic = float(-2.0 * log_ml + n_params * np.log(max(n, 2)))
         loo = exact_cvloo_sklearn(gpr, yy)
         extra = {}
@@ -461,7 +472,7 @@ def decompose_additive_components(
     """
     Xtr = np.asarray(X_train, dtype=float).reshape(-1, 1)
     Xg = np.asarray(X_grid, dtype=float).reshape(-1, 1)
-    branches, is_cp = split_tree(fitted.tree)
+    branches, _is_cp = split_tree(fitted.tree)
     components: list[dict[str, Any]] = []
 
     if fitted.backend == "smt":
@@ -512,10 +523,12 @@ def decompose_additive_components(
             # Marginal component posterior variance: sigma2_raw * (wj - ||C^{-1} K_star^T||^2 + ||Q^T C^{-1} K_star^T||^2)
             V = np.linalg.solve(C_mat, K_star.T)
             proj = Q.T @ V
-            var_j = sigma2_raw * np.maximum(wj - np.sum(V**2, axis=0) + np.sum(proj**2, axis=0), 0.0)
+            var_j = sigma2_raw * np.maximum(
+                wj - np.sum(V**2, axis=0) + np.sum(proj**2, axis=0), 0.0
+            )
             components.append(
                 {
-                    "name": f"Branch {j+1}: {bname} (w={wj:.2f})",
+                    "name": f"Branch {j + 1}: {bname} (w={wj:.2f})",
                     "mean": mu_j,
                     "std": np.sqrt(var_j),
                     "weight": float(wj),
@@ -561,14 +574,27 @@ def decompose_additive_components(
         A_diag_mat, B_diag_mat = cp_k.regime_matrices(Xg_s, Xg_s)
         x0_phys = cp_k.x0 + fitted.x_shift
         for K_star, K_gg, label in [
-            (A_star, np.diag(A_diag_mat), f"Pre-changepoint (t < {x0_phys:.2f}): {_format_branch(branches[0])}"),
-            (B_star, np.diag(B_diag_mat), f"Post-changepoint (t > {x0_phys:.2f}): {_format_branch(branches[1])}"),
+            (
+                A_star,
+                np.diag(A_diag_mat),
+                f"Pre-changepoint (t < {x0_phys:.2f}): {_format_branch(branches[0])}",
+            ),
+            (
+                B_star,
+                np.diag(B_diag_mat),
+                f"Post-changepoint (t > {x0_phys:.2f}): {_format_branch(branches[1])}",
+            ),
         ]:
             mu_j = y_std * (K_star @ alpha)
             V = np.linalg.solve(L, K_star.T)
             var_j = (y_std**2) * np.maximum(K_gg - np.sum(V**2, axis=0), 0.0)
             components.append(
-                {"name": label, "mean": mu_j, "std": np.sqrt(var_j), "weight": float("nan")}
+                {
+                    "name": label,
+                    "mean": mu_j,
+                    "std": np.sqrt(var_j),
+                    "weight": float("nan"),
+                }
             )
     else:
         for j, term in enumerate(signal_terms):
@@ -579,7 +605,12 @@ def decompose_additive_components(
             var_j = (y_std**2) * np.maximum(K_diag - np.sum(V**2, axis=0), 0.0)
             b_txt = _format_branch(branches[j]) if j < len(branches) else repr(term)
             components.append(
-                {"name": f"Branch {j+1}: {b_txt}", "mean": mu_j, "std": np.sqrt(var_j), "weight": float("nan")}
+                {
+                    "name": f"Branch {j + 1}: {b_txt}",
+                    "mean": mu_j,
+                    "std": np.sqrt(var_j),
+                    "weight": float("nan"),
+                }
             )
 
     mu_total, std_total = fitted.predict_raw_space(Xg)
@@ -599,7 +630,9 @@ def decompose_additive_components(
 # ---------------------------------------------------------------------------
 
 
-def _sample_leaf(rng: np.random.Generator, vocab: tuple[str, ...], omegas: list[float]) -> Leaf:
+def _sample_leaf(
+    rng: np.random.Generator, vocab: tuple[str, ...], omegas: list[float]
+) -> Leaf:
     name = str(vocab[int(rng.integers(len(vocab)))])
     if name in ("PER", "SM") and omegas:
         w = float(omegas[int(rng.integers(len(omegas)))])
@@ -656,7 +689,11 @@ def mutate_weighted_tree(
             return make_changepoint_tree(tuple(branches[0]), tuple(branches[1]))
         # Pair existing branch with a new regime leaf
         other = (_sample_leaf(rng, vocab, omegas),)
-        return make_changepoint_tree(tuple(branches[0]), other) if rng.random() < 0.5 else make_changepoint_tree(other, tuple(branches[0]))
+        return (
+            make_changepoint_tree(tuple(branches[0]), other)
+            if rng.random() < 0.5
+            else make_changepoint_tree(other, tuple(branches[0]))
+        )
 
     if r < 0.45:
         # Mutate one leaf in a random branch
@@ -850,7 +887,9 @@ def _make_evaluator(
                 archive[cell] = fit
 
             best_bic_so_far = min(m.bic for m in evaluated.values())
-            valid_loo = [m.cvloo_rmse for m in evaluated.values() if np.isfinite(m.cvloo_rmse)]
+            valid_loo = [
+                m.cvloo_rmse for m in evaluated.values() if np.isfinite(m.cvloo_rmse)
+            ]
             best_loo_so_far = min(valid_loo) if valid_loo else float("inf")
             history.append(
                 {
@@ -937,10 +976,14 @@ def map_elites_kernel_cooking(
     archive: dict[tuple[int, str], FittedKernelModel] = {}
     evaluated: dict[str, FittedKernelModel] = {}
     history: list[dict[str, Any]] = []
-    evaluate = _make_evaluator(case, backend, tr, omegas, n_start, seed, archive, evaluated, history)
+    evaluate = _make_evaluator(
+        case, backend, tr, omegas, n_start, seed, archive, evaluated, history
+    )
 
     # 1. Elementary depth-1 seeds
-    for t in seed_trees(vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode=seed_mode):
+    for t in seed_trees(
+        vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode=seed_mode
+    ):
         if len(evaluated) >= budget:
             break
         evaluate(t)
@@ -952,7 +995,12 @@ def map_elites_kernel_cooking(
         elites = list(archive.values())
         if not elites or rng.random() < 0.15:
             cand = random_weighted_tree(
-                rng, vocab, omegas, max_width=max_width, max_depth=max_depth, allow_changepoint=use_cp
+                rng,
+                vocab,
+                omegas,
+                max_width=max_width,
+                max_depth=max_depth,
+                allow_changepoint=use_cp,
             )
         elif len(elites) >= 2 and rng.random() < 0.45:
             p1 = elites[int(rng.integers(len(elites)))].tree
@@ -969,11 +1017,19 @@ def map_elites_kernel_cooking(
         else:
             p1 = elites[int(rng.integers(len(elites)))].tree
             cand = mutate_weighted_tree(
-                p1, rng, vocab, omegas, max_width=max_width, max_depth=max_depth, allow_changepoint=use_cp
+                p1,
+                rng,
+                vocab,
+                omegas,
+                max_width=max_width,
+                max_depth=max_depth,
+                allow_changepoint=use_cp,
             )
         evaluate(cand)
 
-    return _finalize_search(case, backend, "MAP-Elites", archive, evaluated, history, omegas, verbose)
+    return _finalize_search(
+        case, backend, "MAP-Elites", archive, evaluated, history, omegas, verbose
+    )
 
 
 def cks_greedy_kernel_cooking(
@@ -1006,9 +1062,13 @@ def cks_greedy_kernel_cooking(
     archive: dict[tuple[int, str], FittedKernelModel] = {}
     evaluated: dict[str, FittedKernelModel] = {}
     history: list[dict[str, Any]] = []
-    evaluate = _make_evaluator(case, backend, tr, omegas, n_start, seed, archive, evaluated, history)
+    evaluate = _make_evaluator(
+        case, backend, tr, omegas, n_start, seed, archive, evaluated, history
+    )
 
-    elem_seeds = seed_trees(vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode="elementary")
+    elem_seeds = seed_trees(
+        vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode="elementary"
+    )
     elem_leaves = [t[0][0] for t in elem_seeds]
     for t in elem_seeds:
         if len(evaluated) >= budget:
@@ -1047,9 +1107,13 @@ def cks_greedy_kernel_cooking(
             else:
                 # Expand pre or post regime of Changepoint
                 if len(p_branches[0]) < max_depth:
-                    neighbors.append(make_changepoint_tree(p_branches[0] + (lf,), p_branches[1]))
+                    neighbors.append(
+                        make_changepoint_tree(p_branches[0] + (lf,), p_branches[1])
+                    )
                 if len(p_branches[1]) < max_depth:
-                    neighbors.append(make_changepoint_tree(p_branches[0], p_branches[1] + (lf,)))
+                    neighbors.append(
+                        make_changepoint_tree(p_branches[0], p_branches[1] + (lf,))
+                    )
 
         rng.shuffle(neighbors)
         progressed = False
@@ -1062,7 +1126,9 @@ def cks_greedy_kernel_cooking(
         if not progressed:
             break
 
-    return _finalize_search(case, backend, "CKS-Greedy", archive, evaluated, history, omegas, verbose)
+    return _finalize_search(
+        case, backend, "CKS-Greedy", archive, evaluated, history, omegas, verbose
+    )
 
 
 def random_search_kernel_cooking(
@@ -1091,10 +1157,14 @@ def random_search_kernel_cooking(
     archive: dict[tuple[int, str], FittedKernelModel] = {}
     evaluated: dict[str, FittedKernelModel] = {}
     history: list[dict[str, Any]] = []
-    evaluate = _make_evaluator(case, backend, tr, omegas, n_start, seed, archive, evaluated, history)
+    evaluate = _make_evaluator(
+        case, backend, tr, omegas, n_start, seed, archive, evaluated, history
+    )
 
     # Start with elementary leaves for identical cold-start floor, then sample uniformly at random
-    for t in seed_trees(vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode="elementary"):
+    for t in seed_trees(
+        vocab, omegas, max_width=max_width, max_depth=max_depth, seed_mode="elementary"
+    ):
         if len(evaluated) >= budget:
             break
         evaluate(t)
@@ -1103,8 +1173,15 @@ def random_search_kernel_cooking(
     while len(evaluated) < budget and attempts < budget * 12:
         attempts += 1
         cand = random_weighted_tree(
-            rng, vocab, omegas, max_width=max_width, max_depth=max_depth, allow_changepoint=use_cp
+            rng,
+            vocab,
+            omegas,
+            max_width=max_width,
+            max_depth=max_depth,
+            allow_changepoint=use_cp,
         )
         evaluate(cand)
 
-    return _finalize_search(case, backend, "Random-Search", archive, evaluated, history, omegas, verbose)
+    return _finalize_search(
+        case, backend, "Random-Search", archive, evaluated, history, omegas, verbose
+    )

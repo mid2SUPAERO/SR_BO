@@ -49,41 +49,65 @@
 # `SR_BACKEND = "pysr"` to force PySR.
 
 # %%
-import os, time, warnings, itertools
+import itertools
+import os
+import time
+import warnings
+
+import egobox as egx
+import matplotlib.pyplot as plt
 import numpy as np
 import sympy as sp
-import matplotlib.pyplot as plt
-from scipy.stats import norm, qmc
 from scipy.optimize import minimize
-
+from scipy.stats import norm, qmc
 from smt.applications import EGO
-from smt.surrogate_models import KRG
 from smt.design_space import DesignSpace
-import egobox as egx
+from smt.surrogate_models import KRG
 
 warnings.filterwarnings("ignore")
 np.set_printoptions(precision=4, suppress=True)
 
-SR_BACKEND = os.environ.get("SR_BACKEND", "auto")   # "auto" | "pysr" | "dict"
-N_SEEDS = int(os.environ.get("N_SEEDS", 3))          # repetitions for convergence curves
+SR_BACKEND = os.environ.get("SR_BACKEND", "auto")  # "auto" | "pysr" | "dict"
+N_SEEDS = int(os.environ.get("N_SEEDS", 3))  # repetitions for convergence curves
 
 HAVE_PYSR = False
 if SR_BACKEND in ("auto", "pysr"):
     try:
         from pysr import PySRRegressor
+
         HAVE_PYSR = True
     except Exception as e:  # Julia missing / download blocked ...
         if SR_BACKEND == "pysr":
             raise
-        print("PySR unavailable -> using the fallback dictionary SR.\n  reason:", repr(e)[:160])
+        print(
+            "PySR unavailable -> using the fallback dictionary SR.\n  reason:",
+            repr(e)[:160],
+        )
 BACKEND = "pysr" if HAVE_PYSR else "dict"
 print("SR backend:", BACKEND)
 
 # colours (fixed categorical order) and plotting defaults
-C = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
-plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.25,
-                     "axes.spines.top": False, "axes.spines.right": False,
-                     "lines.linewidth": 2, "legend.frameon": False})
+C = [
+    "#2a78d6",
+    "#eb6834",
+    "#1baf7a",
+    "#eda100",
+    "#e87ba4",
+    "#008300",
+    "#6250d6",
+    "#e34948",
+]
+plt.rcParams.update(
+    {
+        "figure.dpi": 110,
+        "axes.grid": True,
+        "grid.alpha": 0.25,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "lines.linewidth": 2,
+        "legend.frameon": False,
+    }
+)
 
 # %% [markdown]
 # ### 0.1 Symbolic-regression wrappers
@@ -98,30 +122,40 @@ plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.25,
 # complexity $\le c_0 + n$; dictionary SR: at most $0.4\,n$ terms, chosen by
 # leave-one-out error).
 
+
 # %%
 class PySRSurrogate:
     """PySR with a sample-size dependent complexity cap on the Pareto front."""
 
     def __init__(self, var_names=None, cap0=5, **pysr_kwargs):
-        defaults = dict(niterations=40, populations=15, maxsize=25,
-                        binary_operators=["+", "-", "*", "/"],
-                        unary_operators=["sin", "cos", "square"],
-                        model_selection="best", verbosity=0, progress=False,
-                        warm_start=True, random_state=0,
-                        deterministic=True, parallelism="serial")
+        defaults = {
+            "niterations": 40,
+            "populations": 15,
+            "maxsize": 25,
+            "binary_operators": ["+", "-", "*", "/"],
+            "unary_operators": ["sin", "cos", "square"],
+            "model_selection": "best",
+            "verbosity": 0,
+            "progress": False,
+            "warm_start": True,
+            "random_state": 0,
+            "deterministic": True,
+            "parallelism": "serial",
+        }
         defaults.update(pysr_kwargs)
         self.model = PySRRegressor(**defaults)
         self.var_names, self.cap0, self.idx = var_names, cap0, None
 
     def fit(self, X, y):
-        X = np.atleast_2d(X); y = np.ravel(y)
+        X = np.atleast_2d(X)
+        y = np.ravel(y)
         kw = {"variable_names": self.var_names} if self.var_names else {}
         self.model.fit(X, y, **kw)
         eqs = self.model.equations_
         ok = eqs[eqs["complexity"] <= self.cap0 + len(y)]
         if len(ok) == 0:
             ok = eqs
-        self.idx = int(ok["score"].idxmax())   # best score inside the cap
+        self.idx = int(ok["score"].idxmax())  # best score inside the cap
         return self
 
     def predict(self, X):
@@ -140,16 +174,25 @@ class DictSR:
     The number of terms is chosen by leave-one-out error (+ a small parsimony penalty).
     """
 
-    def __init__(self, nx, poly_degree=2, freqs=(), trig_times_poly=False,
-                 var_names=None, max_frac=0.4, parsimony=0.02):
+    def __init__(
+        self,
+        nx,
+        poly_degree=2,
+        freqs=(),
+        trig_times_poly=False,
+        var_names=None,
+        max_frac=0.4,
+        parsimony=0.02,
+    ):
         self.v = sp.symbols(var_names or [f"x{i}" for i in range(nx)])
         mon = [sp.Integer(1)]
         for d in range(1, poly_degree + 1):
             for c in itertools.combinations_with_replacement(self.v, d):
                 mon.append(sp.Mul(*c))
         trig = [f(k * xi) for xi in self.v for k in freqs for f in (sp.sin, sp.cos)]
-        terms = list(mon) + (list(trig) if not trig_times_poly else
-                             [m * t for t in trig for m in mon])
+        terms = list(mon) + (
+            list(trig) if not trig_times_poly else [m * t for t in trig for m in mon]
+        )
         self.terms = terms
         self._f = [sp.lambdify(self.v, t, "numpy") for t in terms]
         self.max_frac, self.parsimony = max_frac, parsimony
@@ -166,7 +209,7 @@ class DictSR:
         Pn = P / scale
         n = len(y)
         kmax = max(1, min(int(self.max_frac * n), P.shape[1]))
-        sel, best = [0], None                  # always keep the constant term
+        sel, best = [0], None  # always keep the constant term
         for k in range(1, kmax + 1):
             A = Pn[:, sel]
             coef, *_ = np.linalg.lstsq(A, y, rcond=None)
@@ -180,9 +223,11 @@ class DictSR:
                 break
             # order-recursive matching pursuit: add the term that most reduces the residual
             Q, _ = np.linalg.qr(A)
-            R = Pn - Q @ (Q.T @ Pn)                  # candidates orthogonalised w.r.t. selection
+            R = Pn - Q @ (Q.T @ Pn)  # candidates orthogonalised w.r.t. selection
             nr = np.linalg.norm(R, axis=0)
-            gain = np.where(nr > 1e-8, (R.T @ res) ** 2 / np.maximum(nr, 1e-12) ** 2, -1)
+            gain = np.where(
+                nr > 1e-8, (R.T @ res) ** 2 / np.maximum(nr, 1e-12) ** 2, -1
+            )
             gain[sel] = -1
             sel.append(int(np.argmax(gain)))
         _, sel, coef = best
@@ -194,8 +239,11 @@ class DictSR:
 
     @property
     def expr(self):
-        e = sum(sp.Float(c, 4) * self.terms[j] for c, j in zip(self.coef, self.sel)
-                if abs(c) > 1e-8 * max(1, np.abs(self.coef).max()))
+        e = sum(
+            sp.Float(c, 4) * self.terms[j]
+            for c, j in zip(self.coef, self.sel)
+            if abs(c) > 1e-8 * max(1, np.abs(self.coef).max())
+        )
         return e if e != 0 else sp.Integer(0)
 
 
@@ -205,8 +253,10 @@ def make_sr(nx, var_names=None, pysr_kw=None, dict_kw=None):
         return PySRSurrogate(var_names=var_names, **(pysr_kw or {}))
     return DictSR(nx, var_names=var_names, **(dict_kw or {}))
 
+
 # %% [markdown]
 # ### 0.2 The tunable EI family and weight schedules
+
 
 # %%
 def ei_family(mu, sigma, fmin, w=0.5, xi=0.0):
@@ -223,9 +273,11 @@ def ei_family(mu, sigma, fmin, w=0.5, xi=0.0):
 def sched_constant(w):
     return lambda k, n: w
 
+
 def sched_linear(w_start=0.1, w_end=0.9):
     """explore first, exploit at the end"""
     return lambda k, n: w_start + (w_end - w_start) * k / max(n - 1, 1)
+
 
 def sched_cyclic(ws=(0.1, 0.5, 0.9)):
     """Sobester et al. (2005)-style cycling through weights"""
@@ -240,6 +292,7 @@ def unique_rows(X, Y, tol=1e-9):
             keep.append(i)
     return X[keep], Y[keep]
 
+
 # %% [markdown]
 # ## 1. What does $w$ do? — the EI family on a toy 1D GP
 #
@@ -247,35 +300,54 @@ def unique_rows(X, Y, tol=1e-9):
 # 5 points, and the criterion for several $w$. Small $w$ pushes the next sample
 # to the most uncertain region; large $w$ pulls it towards the predicted minimum.
 
+
 # %%
 def forrester(x):
     x = np.atleast_2d(x)
     return ((6 * x[:, :1] - 2) ** 2) * np.sin(12 * x[:, :1] - 4)
 
+
 xt = np.array([[0.0], [0.25], [0.5], [0.62], [1.0]])
 yt = forrester(xt)
-gp = KRG(print_global=False, theta0=[1e-1]); gp.set_training_values(xt, yt); gp.train()
+gp = KRG(print_global=False, theta0=[1e-1])
+gp.set_training_values(xt, yt)
+gp.train()
 xx = np.linspace(0, 1, 801)[:, None]
-mu, s = gp.predict_values(xx).ravel(), np.sqrt(np.maximum(gp.predict_variances(xx).ravel(), 0))
+mu, s = (
+    gp.predict_values(xx).ravel(),
+    np.sqrt(np.maximum(gp.predict_variances(xx).ravel(), 0)),
+)
 
 fig, ax = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
 ax[0].plot(xx, forrester(xx), color="0.35", ls="--", lw=1.5, label="true $f$")
 ax[0].plot(xx, mu, color=C[0], label=r"kriging $\hat y$")
-ax[0].fill_between(xx.ravel(), mu - 2 * s, mu + 2 * s, color=C[0], alpha=0.15, label=r"$\pm2\hat\sigma$")
+ax[0].fill_between(
+    xx.ravel(),
+    mu - 2 * s,
+    mu + 2 * s,
+    color=C[0],
+    alpha=0.15,
+    label=r"$\pm2\hat\sigma$",
+)
 ax[0].plot(xt, yt, "o", color="k", ms=6, label="samples")
-ax[0].legend(ncol=4, loc="upper left"); ax[0].set_ylabel("$f(x)$")
+ax[0].legend(ncol=4, loc="upper left")
+ax[0].set_ylabel("$f(x)$")
 for i, w in enumerate([0.1, 0.3, 0.5, 0.7, 0.9]):
-    a = np.maximum(ei_family(mu, s, yt.min(), w=w), 0)   # w>0.5 can be <0 where mu>fmin
+    a = np.maximum(ei_family(mu, s, yt.min(), w=w), 0)  # w>0.5 can be <0 where mu>fmin
     a = a / a.max()
     ax[1].plot(xx, a, color=C[i], label=f"w={w}")
     ax[1].axvline(xx[np.argmax(a), 0], color=C[i], lw=1, ls=":")
-ax[1].set_ylabel("normalised $\\max(\\mathrm{EI}_{w},0)$"); ax[1].set_xlabel("$x$")
+ax[1].set_ylabel("normalised $\\max(\\mathrm{EI}_{w},0)$")
+ax[1].set_xlabel("$x$")
 ax[1].legend(ncol=5, loc="upper center", bbox_to_anchor=(0.5, -0.22))
 ax[0].set_title("Exploration (small w) vs exploitation (large w)")
-plt.tight_layout(); plt.show()
+plt.tight_layout()
+plt.show()
 
 for w in [0.1, 0.3, 0.5, 0.7, 0.9]:
-    print(f"w={w:.1f}  ->  next x = {xx[np.argmax(ei_family(mu, s, yt.min(), w=w)), 0]:.3f}")
+    print(
+        f"w={w:.1f}  ->  next x = {xx[np.argmax(ei_family(mu, s, yt.min(), w=w)), 0]:.3f}"
+    )
 
 # %% [markdown]
 # The margin $\xi$ acts differently: it asks for an improvement of at least
@@ -287,9 +359,12 @@ fig, ax = plt.subplots(figsize=(8, 2.8))
 rng_y = yt.max() - yt.min()
 for i, xi in enumerate([0.0, 0.05, 0.2, 0.5]):
     a = ei_family(mu, s, yt.min(), w=0.5, xi=xi * rng_y)
-    ax.plot(xx, a / a.max(), color=C[i], label=fr"$\xi$={xi}$\,\Delta y$")
-ax.set_xlabel("$x$"); ax.set_ylabel(r"normalised $\mathrm{EI}_{\xi}$"); ax.legend(ncol=4)
-plt.tight_layout(); plt.show()
+    ax.plot(xx, a / a.max(), color=C[i], label=rf"$\xi$={xi}$\,\Delta y$")
+ax.set_xlabel("$x$")
+ax.set_ylabel(r"normalised $\mathrm{EI}_{\xi}$")
+ax.legend(ncol=4)
+plt.tight_layout()
+plt.show()
 
 # %% [markdown]
 # ## 2. Unconstrained 1D — SMT `EGO` with a modified EI, with and without SR
@@ -304,6 +379,7 @@ plt.tight_layout(); plt.show()
 # A small floor on $\hat\sigma$ ($10^{-3}\,\mathrm{std}(y)$) keeps the
 # criterion informative when SR has found the exact law (residuals ≈ 0): EI then
 # simply drives the search to the minimum of $g_{\mathrm{SR}}$.
+
 
 # %%
 class TunableEGO(EGO):
@@ -337,7 +413,9 @@ class TunableEGO(EGO):
         points = np.atleast_2d(points)
         mu, s = self._mean_std(points)
         s = np.maximum(s, self.sigma_floor * (np.std(self._y) + 1e-12))
-        return ei_family(mu, s, self._y.min(), w=self.w_hist[-1], xi=self.xi).reshape(-1, 1)
+        return ei_family(mu, s, self._y.min(), w=self.w_hist[-1], xi=self.xi).reshape(
+            -1, 1
+        )
 
 
 class SRTunableEGO(TunableEGO):
@@ -349,27 +427,44 @@ class SRTunableEGO(TunableEGO):
                   as well as the plain GP (prequential check, window of 3 points).
     """
 
-    def __init__(self, sr_factory=None, sr_every=3, sigma_mode="raw", gate=True, window=3, **kwargs):
+    def __init__(
+        self,
+        sr_factory=None,
+        sr_every=3,
+        sigma_mode="raw",
+        gate=True,
+        window=3,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
-        self.sr_factory, self.sr_every, self.sigma_mode = sr_factory, sr_every, sigma_mode
+        self.sr_factory, self.sr_every, self.sigma_mode = (
+            sr_factory,
+            sr_every,
+            sigma_mode,
+        )
         self.gate, self.window = gate, window
         self.sr, self.expr_hist, self.trust_hist = None, [], []
         self.err_h, self.err_p, self.use_sr, self.forecast = [], [], True, None
-        self.gpr_raw = None                            # created once SMT has set self.gpr
+        self.gpr_raw = None  # created once SMT has set self.gpr
 
     def _fit_models(self, x, y):
-        if self.forecast is not None:                  # score the forecasts of the last point
+        if self.forecast is not None:  # score the forecasts of the last point
             mh, mp = self.forecast
-            self.err_h.append(abs(mh - self._y[-1, 0])); self.err_p.append(abs(mp - self._y[-1, 0]))
+            self.err_h.append(abs(mh - self._y[-1, 0]))
+            self.err_p.append(abs(mp - self._y[-1, 0]))
         if self.sr is None or self.k % self.sr_every == 0:
             self.sr = self.sr_factory().fit(x, y.ravel())
             self.expr_hist.append((len(y), self.sr.expr))
         r = y - self.sr.predict(x).reshape(-1, 1)
-        self.gpr.set_training_values(x, r)             # residual GP -> mean correction
+        self.gpr.set_training_values(x, r)  # residual GP -> mean correction
         self.gpr.train()
         if self.gpr_raw is None:
-            self.gpr_raw = KRG(design_space=self.gpr.design_space, print_global=False, n_start=5)
-        self.gpr_raw.set_training_values(x, y)         # raw GP -> honest uncertainty / reference
+            self.gpr_raw = KRG(
+                design_space=self.gpr.design_space, print_global=False, n_start=5
+            )
+        self.gpr_raw.set_training_values(
+            x, y
+        )  # raw GP -> honest uncertainty / reference
         self.gpr_raw.train()
         if self.gate and self.err_h:
             w = self.window
@@ -390,22 +485,34 @@ class SRTunableEGO(TunableEGO):
         x_new, ok = super()._find_best_point(x_data, y_data, enable_tunneling)
         if ok:
             xn = np.atleast_2d(x_new)
-            self.forecast = (self._hybrid_mean(xn)[0], self.gpr_raw.predict_values(xn).ravel()[0])
+            self.forecast = (
+                self._hybrid_mean(xn)[0],
+                self.gpr_raw.predict_values(xn).ravel()[0],
+            )
         return x_new, ok
 
 
 def run_smt_ego(fun, xlimits, xdoe, n_iter, cls=TunableEGO, seed=0, **kw):
     ds = DesignSpace(xlimits)
     gpr = KRG(design_space=ds, print_global=False, n_start=5)
-    ego = cls(fun=fun, n_iter=n_iter, xdoe=xdoe, surrogate=gpr, n_start=20, seed=seed, **kw)
+    ego = cls(
+        fun=fun, n_iter=n_iter, xdoe=xdoe, surrogate=gpr, n_start=20, seed=seed, **kw
+    )
     t0 = time.time()
     x_opt, y_opt, _, x_data, y_data = ego.optimize(fun=fun)
-    return dict(ego=ego, x_opt=x_opt, y_opt=float(y_opt[0]), X=x_data, Y=y_data[:, 0],
-                time=time.time() - t0)
+    return {
+        "ego": ego,
+        "x_opt": x_opt,
+        "y_opt": float(y_opt[0]),
+        "X": x_data,
+        "Y": y_data[:, 0],
+        "time": time.time() - t0,
+    }
 
 
 def best_so_far(y):
     return np.minimum.accumulate(np.ravel(y))
+
 
 # %% [markdown]
 # ### 2.1 SR configuration for Forrester
@@ -416,27 +523,47 @@ def best_so_far(y):
 
 # %%
 sr_forrester = lambda: make_sr(
-    1, var_names=["x"],
-    pysr_kw=dict(binary_operators=["+", "-", "*"], unary_operators=["sin", "square"], maxsize=15),
-    dict_kw=dict(poly_degree=2, freqs=range(1, 13), trig_times_poly=True))
+    1,
+    var_names=["x"],
+    pysr_kw={
+        "binary_operators": ["+", "-", "*"],
+        "unary_operators": ["sin", "square"],
+        "maxsize": 15,
+    },
+    dict_kw={"poly_degree": 2, "freqs": range(1, 13), "trig_times_poly": True},
+)
 
 xlim1 = np.array([[0.0, 1.0]])
-xdoe1 = np.array([[0.05], [0.3], [0.55], [0.95]])   # same initial DOE for every variant
+xdoe1 = np.array([[0.05], [0.3], [0.55], [0.95]])  # same initial DOE for every variant
 N_ITER1 = 12
 
 variants1 = {
-    "EI (w=0.5)":            dict(cls=TunableEGO, w=0.5),
-    "explore (w=0.1)":       dict(cls=TunableEGO, w=0.1),
-    "exploit (w=0.9)":       dict(cls=TunableEGO, w=0.9),
-    "linear 0.1→0.9":        dict(cls=TunableEGO, w_schedule=sched_linear(0.1, 0.9)),
-    "SR + EI (w=0.5)":       dict(cls=SRTunableEGO, w=0.5, sr_factory=sr_forrester, sr_every=3),
-    "SR + linear 0.1→0.9":   dict(cls=SRTunableEGO, w_schedule=sched_linear(0.1, 0.9),
-                                  sr_factory=sr_forrester, sr_every=3),
+    "EI (w=0.5)": {"cls": TunableEGO, "w": 0.5},
+    "explore (w=0.1)": {"cls": TunableEGO, "w": 0.1},
+    "exploit (w=0.9)": {"cls": TunableEGO, "w": 0.9},
+    "linear 0.1→0.9": {"cls": TunableEGO, "w_schedule": sched_linear(0.1, 0.9)},
+    "SR + EI (w=0.5)": {
+        "cls": SRTunableEGO,
+        "w": 0.5,
+        "sr_factory": sr_forrester,
+        "sr_every": 3,
+    },
+    "SR + linear 0.1→0.9": {
+        "cls": SRTunableEGO,
+        "w_schedule": sched_linear(0.1, 0.9),
+        "sr_factory": sr_forrester,
+        "sr_every": 3,
+    },
 }
-res1 = {name: run_smt_ego(forrester, xlim1, xdoe1, N_ITER1, **kw) for name, kw in variants1.items()}
+res1 = {
+    name: run_smt_ego(forrester, xlim1, xdoe1, N_ITER1, **kw)
+    for name, kw in variants1.items()
+}
 F1_STAR = -6.020740
 for name, r in res1.items():
-    print(f"{name:22s} x*={r['x_opt'][0]:.4f}  f*={r['y_opt']:+.4f}  gap={r['y_opt']-F1_STAR:.2e}  ({r['time']:.1f}s)")
+    print(
+        f"{name:22s} x*={r['x_opt'][0]:.4f}  f*={r['y_opt']:+.4f}  gap={r['y_opt'] - F1_STAR:.2e}  ({r['time']:.1f}s)"
+    )
 
 # %%
 fig, axs = plt.subplots(2, 3, figsize=(12, 6), sharex=True, sharey=True)
@@ -444,14 +571,27 @@ for ax, (name, r) in zip(axs.ravel(), res1.items()):
     ax.plot(xx, forrester(xx), color="0.35", ls="--", lw=1.2)
     n0 = len(xdoe1)
     ax.plot(r["X"][:n0], r["Y"][:n0], "s", color="k", ms=6, label="DOE")
-    sc = ax.scatter(r["X"][n0:, 0], r["Y"][n0:], c=np.arange(N_ITER1), cmap="Blues", vmin=-4,
-                    edgecolor="k", s=40, zorder=3, label="EGO iterates")
+    sc = ax.scatter(
+        r["X"][n0:, 0],
+        r["Y"][n0:],
+        c=np.arange(N_ITER1),
+        cmap="Blues",
+        vmin=-4,
+        edgecolor="k",
+        s=40,
+        zorder=3,
+        label="EGO iterates",
+    )
     if isinstance(r["ego"], SRTunableEGO):
         g = r["ego"].sr.predict(xx)
         ax.plot(xx, g, color=C[1], lw=1.5, label=r"final $g_{SR}$")
-    ax.set_title(name, fontsize=10); ax.set_ylim(-8, 17)
-axs[0, 0].legend(loc="upper left", fontsize=8); axs[1, 1].set_xlabel("$x$")
-plt.suptitle("Forrester 1D — where each variant sampled (darker = later)"); plt.tight_layout(); plt.show()
+    ax.set_title(name, fontsize=10)
+    ax.set_ylim(-8, 17)
+axs[0, 0].legend(loc="upper left", fontsize=8)
+axs[1, 1].set_xlabel("$x$")
+plt.suptitle("Forrester 1D — where each variant sampled (darker = later)")
+plt.tight_layout()
+plt.show()
 
 # %% [markdown]
 # **Expressions discovered along the way** (number of samples → $g_{\mathrm{SR}}$).
@@ -464,8 +604,11 @@ for n, e in res1["SR + EI (w=0.5)"]["ego"].expr_hist:
 # %% [markdown]
 # ### 2.2 Convergence over several random initial designs
 
+
 # %%
-def convergence_study(fun, xlim, n_doe, n_iter, variants, f_star, runner, n_seeds=N_SEEDS):
+def convergence_study(
+    fun, xlim, n_doe, n_iter, variants, f_star, runner, n_seeds=N_SEEDS
+):
     curves = {k: [] for k in variants}
     for seed in range(n_seeds):
         sampler = qmc.LatinHypercube(d=len(xlim), seed=seed)
@@ -475,16 +618,28 @@ def convergence_study(fun, xlim, n_doe, n_iter, variants, f_star, runner, n_seed
             curves[name].append(best_so_far(r["Y"]) - f_star)
     return {k: np.array(v) for k, v in curves.items()}
 
+
 def plot_convergence(curves, n_doe, title):
-    fig, ax = plt.subplots(figsize=(8, 3.8))
+    _fig, ax = plt.subplots(figsize=(8, 3.8))
     for i, (name, cv) in enumerate(curves.items()):
         it = np.arange(cv.shape[1]) - n_doe + 1
         med = np.median(cv, axis=0)
         ax.semilogy(it, np.maximum(med, 1e-8), color=C[i], label=name)
-        ax.fill_between(it, np.maximum(cv.min(0), 1e-8), np.maximum(cv.max(0), 1e-8), color=C[i], alpha=0.08)
-    ax.axvline(0, color="0.5", lw=1); ax.set_xlabel("iteration (0 = end of DOE)")
-    ax.set_ylabel(r"$f_{best}-f^\star$ (median, min–max band)"); ax.set_title(title)
-    ax.legend(fontsize=8, ncol=2); plt.tight_layout(); plt.show()
+        ax.fill_between(
+            it,
+            np.maximum(cv.min(0), 1e-8),
+            np.maximum(cv.max(0), 1e-8),
+            color=C[i],
+            alpha=0.08,
+        )
+    ax.axvline(0, color="0.5", lw=1)
+    ax.set_xlabel("iteration (0 = end of DOE)")
+    ax.set_ylabel(r"$f_{best}-f^\star$ (median, min–max band)")
+    ax.set_title(title)
+    ax.legend(fontsize=8, ncol=2)
+    plt.tight_layout()
+    plt.show()
+
 
 cv1 = convergence_study(forrester, xlim1, 4, N_ITER1, variants1, F1_STAR, run_smt_ego)
 plot_convergence(cv1, 4, f"Forrester 1D — {N_SEEDS} random DOEs")
@@ -497,17 +652,28 @@ plot_convergence(cv1, 4, f"Forrester 1D — {N_SEEDS} random DOEs")
 # $[-5,10]\times[0,15]$. Three global minima, $f^\star\approx 0.397887$ —
 # a good test of exploration.
 
+
 # %%
 def branin(x):
-    x = np.atleast_2d(x); x1, x2 = x[:, 0], x[:, 1]
+    x = np.atleast_2d(x)
+    x1, x2 = x[:, 0], x[:, 1]
     a, b, c, r, s, t = 1, 5.1 / (4 * np.pi**2), 5 / np.pi, 6, 10, 1 / (8 * np.pi)
-    return (a * (x2 - b * x1**2 + c * x1 - r) ** 2 + s * (1 - t) * np.cos(x1) + s).reshape(-1, 1)
+    return (
+        a * (x2 - b * x1**2 + c * x1 - r) ** 2 + s * (1 - t) * np.cos(x1) + s
+    ).reshape(-1, 1)
+
 
 sr_branin = lambda: make_sr(
-    2, var_names=["x1", "x2"],
-    pysr_kw=dict(binary_operators=["+", "-", "*"], unary_operators=["cos", "square"], maxsize=25,
-                 niterations=60),
-    dict_kw=dict(poly_degree=4, freqs=[1, 2]))
+    2,
+    var_names=["x1", "x2"],
+    pysr_kw={
+        "binary_operators": ["+", "-", "*"],
+        "unary_operators": ["cos", "square"],
+        "maxsize": 25,
+        "niterations": 60,
+    },
+    dict_kw={"poly_degree": 4, "freqs": [1, 2]},
+)
 
 xlim2 = np.array([[-5.0, 10.0], [0.0, 15.0]])
 xdoe2 = qmc.scale(qmc.LatinHypercube(d=2, seed=1).random(8), xlim2[:, 0], xlim2[:, 1])
@@ -515,16 +681,31 @@ N_ITER2 = 20
 F2_STAR = 0.397887
 
 variants2 = {
-    "EI (w=0.5)":           dict(cls=TunableEGO, w=0.5),
-    "explore (w=0.1)":      dict(cls=TunableEGO, w=0.1),
-    "exploit (w=0.9)":      dict(cls=TunableEGO, w=0.9),
-    "cyclic (.1,.5,.9)":    dict(cls=TunableEGO, w_schedule=sched_cyclic()),
-    "SR + EI (w=0.5)":      dict(cls=SRTunableEGO, w=0.5, sr_factory=sr_branin, sr_every=4),
-    "SR + cyclic":          dict(cls=SRTunableEGO, w_schedule=sched_cyclic(), sr_factory=sr_branin, sr_every=4),
+    "EI (w=0.5)": {"cls": TunableEGO, "w": 0.5},
+    "explore (w=0.1)": {"cls": TunableEGO, "w": 0.1},
+    "exploit (w=0.9)": {"cls": TunableEGO, "w": 0.9},
+    "cyclic (.1,.5,.9)": {"cls": TunableEGO, "w_schedule": sched_cyclic()},
+    "SR + EI (w=0.5)": {
+        "cls": SRTunableEGO,
+        "w": 0.5,
+        "sr_factory": sr_branin,
+        "sr_every": 4,
+    },
+    "SR + cyclic": {
+        "cls": SRTunableEGO,
+        "w_schedule": sched_cyclic(),
+        "sr_factory": sr_branin,
+        "sr_every": 4,
+    },
 }
-res2 = {name: run_smt_ego(branin, xlim2, xdoe2, N_ITER2, **kw) for name, kw in variants2.items()}
+res2 = {
+    name: run_smt_ego(branin, xlim2, xdoe2, N_ITER2, **kw)
+    for name, kw in variants2.items()
+}
 for name, r in res2.items():
-    print(f"{name:20s} x*={r['x_opt']}  f*={r['y_opt']:.5f}  gap={r['y_opt']-F2_STAR:.2e}  ({r['time']:.1f}s)")
+    print(
+        f"{name:20s} x*={r['x_opt']}  f*={r['y_opt']:.5f}  gap={r['y_opt'] - F2_STAR:.2e}  ({r['time']:.1f}s)"
+    )
 
 # %%
 g1, g2 = np.meshgrid(np.linspace(-5, 10, 151), np.linspace(0, 15, 151))
@@ -536,21 +717,46 @@ fig, axs = plt.subplots(2, 3, figsize=(13, 8), sharex=True, sharey=True)
 for ax, (name, r) in zip(axs.ravel(), res2.items()):
     ax.contour(g1, g2, np.log1p(FB), levels=20, colors="0.6", linewidths=0.7)
     ax.plot(xdoe2[:, 0], xdoe2[:, 1], "s", color="k", ms=5)
-    ax.scatter(r["X"][8:, 0], r["X"][8:, 1], c=np.arange(N_ITER2), cmap="Blues", vmin=-6,
-               edgecolor="k", s=36, zorder=3)
+    ax.scatter(
+        r["X"][8:, 0],
+        r["X"][8:, 1],
+        c=np.arange(N_ITER2),
+        cmap="Blues",
+        vmin=-6,
+        edgecolor="k",
+        s=36,
+        zorder=3,
+    )
     ax.plot(minima[:, 0], minima[:, 1], "*", color=C[1], ms=13, mec="k")
     ax.set_title(f"{name}\n$f_{{best}}$={r['y_opt']:.4f}", fontsize=10)
-for a in axs[1]: a.set_xlabel("$x_1$")
-for a in axs[:, 0]: a.set_ylabel("$x_2$")
+for a in axs[1]:
+    a.set_xlabel("$x_1$")
+for a in axs[:, 0]:
+    a.set_ylabel("$x_2$")
 plt.suptitle("Branin 2D — samples (squares: DOE, dots: iterates, stars: global minima)")
-plt.tight_layout(); plt.show()
+plt.tight_layout()
+plt.show()
 
 print("SR expression history (SR + EI):")
 for n, e in res2["SR + EI (w=0.5)"]["ego"].expr_hist:
     print(f"  n={n:2d}: {sp.N(sp.expand(e), 4)}")
-print("true (expanded):", sp.N(sp.expand(
-    (sp.Symbol('x2') - 5.1/(4*sp.pi**2)*sp.Symbol('x1')**2 + 5/sp.pi*sp.Symbol('x1') - 6)**2
-    + 10*(1-1/(8*sp.pi))*sp.cos(sp.Symbol('x1')) + 10), 4))
+print(
+    "true (expanded):",
+    sp.N(
+        sp.expand(
+            (
+                sp.Symbol("x2")
+                - 5.1 / (4 * sp.pi**2) * sp.Symbol("x1") ** 2
+                + 5 / sp.pi * sp.Symbol("x1")
+                - 6
+            )
+            ** 2
+            + 10 * (1 - 1 / (8 * sp.pi)) * sp.cos(sp.Symbol("x1"))
+            + 10
+        ),
+        4,
+    ),
+)
 
 # %%
 cv2 = convergence_study(branin, xlim2, 8, N_ITER2, variants2, F2_STAR, run_smt_ego)
@@ -575,6 +781,7 @@ plot_convergence(cv2, 8, f"Branin 2D — {N_SEEDS} random DOEs")
 # (feasibility first). SR is applied to the objective **and** to each constraint,
 # so we also obtain closed-form approximations of the constraints.
 
+
 # %%
 class Output:
     """one output (objective or constraint): optional SR trend + egobox Gpx on residuals.
@@ -592,9 +799,10 @@ class Output:
 
     def fit(self, X, y, refit_sr):
         y = np.ravel(y)
-        if self.sr is not None and len(y) > self.n_fit:          # score the forecasts
+        if self.sr is not None and len(y) > self.n_fit:  # score the forecasts
             mh, mp = self.forecast
-            self.err_h.append(abs(mh - y[-1])); self.err_p.append(abs(mp - y[-1]))
+            self.err_h.append(abs(mh - y[-1]))
+            self.err_p.append(abs(mp - y[-1]))
         if self.sr_factory is not None and (self.sr is None or refit_sr):
             self.sr = self.sr_factory().fit(X, y)
             self.expr_hist.append((len(y), self.sr.expr))
@@ -629,7 +837,10 @@ class Output:
         """store both forecasts at the point about to be evaluated"""
         if self.sr is not None:
             x = np.atleast_2d(x)
-            self.forecast = (self._hybrid(x)[0][0], float(np.ravel(self.gp_raw.predict(x))[0]))
+            self.forecast = (
+                self._hybrid(x)[0][0],
+                float(np.ravel(self.gp_raw.predict(x))[0]),
+            )
 
 
 def maximize_acq(acq, xlim, X_data, rng, n_cand=3000, n_local=5):
@@ -640,32 +851,57 @@ def maximize_acq(acq, xlim, X_data, rng, n_cand=3000, n_local=5):
     starts = cand[np.argsort(-a)[:n_local]]
     best_x, best_a = starts[0], a.max()
     for x0 in starts:
-        res = minimize(lambda x: -acq(x[None, :])[0], x0, bounds=list(zip(lo, hi)), method="L-BFGS-B")
+        res = minimize(
+            lambda x: -acq(x[None, :])[0],
+            x0,
+            bounds=list(zip(lo, hi)),
+            method="L-BFGS-B",
+        )
         if -res.fun > best_a:
             best_x, best_a = res.x, -res.fun
     span = hi - lo
-    if np.min(np.linalg.norm((X_data - best_x) / span, axis=1)) < 1e-6:   # duplicate -> next best cand.
+    if (
+        np.min(np.linalg.norm((X_data - best_x) / span, axis=1)) < 1e-6
+    ):  # duplicate -> next best cand.
         for x in cand[np.argsort(-a)]:
             if np.min(np.linalg.norm((X_data - x) / span, axis=1)) > 1e-6:
                 return x
     return best_x
 
 
-def tunable_cego(fun, xlim, x_doe, n_iter, n_cstr, sr_factories=None, w=0.5, w_schedule=None,
-                 xi=0.0, sr_every=3, sigma_mode="raw", gate=True, tol=1e-4, seed=0):
+def tunable_cego(
+    fun,
+    xlim,
+    x_doe,
+    n_iter,
+    n_cstr,
+    sr_factories=None,
+    w=0.5,
+    w_schedule=None,
+    xi=0.0,
+    sr_every=3,
+    sigma_mode="raw",
+    gate=True,
+    tol=1e-4,
+    seed=0,
+):
     """Constrained EGO with egobox Gpx surrogates, optional SR trends and tunable EI."""
     sched = w_schedule or sched_constant(w)
     rng = np.random.default_rng(seed)
-    X = np.atleast_2d(x_doe).copy(); Y = fun(X)
-    outs = [Output(sr_factories[j] if sr_factories else None, seed, sigma_mode, gate)
-            for j in range(1 + n_cstr)]
+    X = np.atleast_2d(x_doe).copy()
+    Y = fun(X)
+    outs = [
+        Output(sr_factories[j] if sr_factories else None, seed, sigma_mode, gate)
+        for j in range(1 + n_cstr)
+    ]
     w_hist = []
     for k in range(n_iter):
         Xu, Yu = unique_rows(X, Y)
         for j, o in enumerate(outs):
             o.fit(Xu, Yu[:, j], refit_sr=(k % sr_every == 0))
         feas = np.all(Y[:, 1:] <= tol, axis=1)
-        wk = sched(k, n_iter); w_hist.append(wk)
+        wk = sched(k, n_iter)
+        w_hist.append(wk)
 
         def acq(x):
             x = np.atleast_2d(x)
@@ -681,16 +917,17 @@ def tunable_cego(fun, xlim, x_doe, n_iter, n_cstr, sr_factories=None, w=0.5, w_s
         x_new = maximize_acq(acq, xlim, X, rng)
         for o in outs:
             o.remember_forecast(x_new)
-        X = np.vstack([X, x_new]); Y = np.vstack([Y, fun(x_new[None, :])])
+        X = np.vstack([X, x_new])
+        Y = np.vstack([Y, fun(x_new[None, :])])
     return dict(X=X, Y=Y, outs=outs, w_hist=w_hist, **best_feasible(X, Y, tol))
 
 
 def best_feasible(X, Y, tol=1e-4):
     feas = np.all(Y[:, 1:] <= tol, axis=1)
     if not feas.any():
-        return dict(x_opt=None, y_opt=np.inf)
+        return {"x_opt": None, "y_opt": np.inf}
     i = np.where(feas)[0][np.argmin(Y[feas, 0])]
-    return dict(x_opt=X[i], y_opt=float(Y[i, 0]))
+    return {"x_opt": X[i], "y_opt": float(Y[i, 0])}
 
 
 def best_feasible_curve(Y, tol=1e-4):
@@ -704,6 +941,7 @@ def run_egor(fun, xlim, x_doe, n_iter, n_cstr, seed=0, **kw):
     X, Y = res.result.x_doe, res.result.y_doe
     return dict(X=X, Y=Y, **best_feasible(X, Y))
 
+
 # %% [markdown]
 # ### 4.1 Constrained 1D: Forrester subject to $c(x)=\sin(10x)+0.2\le 0$
 #
@@ -711,52 +949,93 @@ def run_egor(fun, xlim, x_doe, n_iter, n_cstr, seed=0, **kw):
 # ($x\approx0.757$) and the local one ($x\approx0.143$) are infeasible, and the
 # constrained optimum sits on the boundary, $x^\star\approx0.6081$.
 
+
 # %%
 def forrester_c(x):
     x = np.atleast_2d(x)
     return np.hstack([forrester(x), np.sin(10 * x[:, :1]) + 0.2])
 
-x_star1c = (2 * np.pi - np.arcsin(0.2)) / 10       # right end of the feasible interval
+
+x_star1c = (2 * np.pi - np.arcsin(0.2)) / 10  # right end of the feasible interval
 F1C_STAR = float(forrester([[x_star1c]])[0, 0])
 print(f"constrained optimum x* = {x_star1c:.4f}, f* = {F1C_STAR:.4f}")
 
-sr_c1 = lambda: make_sr(1, var_names=["x"],
-                        pysr_kw=dict(binary_operators=["+", "-", "*"], unary_operators=["sin"], maxsize=10),
-                        dict_kw=dict(poly_degree=1, freqs=range(1, 13)))
+sr_c1 = lambda: make_sr(
+    1,
+    var_names=["x"],
+    pysr_kw={
+        "binary_operators": ["+", "-", "*"],
+        "unary_operators": ["sin"],
+        "maxsize": 10,
+    },
+    dict_kw={"poly_degree": 1, "freqs": range(1, 13)},
+)
 xdoe1c = np.array([[0.05], [0.3], [0.55], [0.95]])
 N_ITER1C = 10
 
 res1c = {
-    "Egor EI (built-in)":  run_egor(forrester_c, xlim1, xdoe1c, N_ITER1C, 1,
-                                    infill_strategy=egx.InfillStrategy.EI),
-    "Egor WB2S (built-in)": run_egor(forrester_c, xlim1, xdoe1c, N_ITER1C, 1,
-                                     infill_strategy=egx.InfillStrategy.WB2S),
-    "Gpx + EI·PoF (w=0.5)": tunable_cego(forrester_c, xlim1, xdoe1c, N_ITER1C, 1, w=0.5),
-    "Gpx + EI·PoF (w=0.9)": tunable_cego(forrester_c, xlim1, xdoe1c, N_ITER1C, 1, w=0.9),
-    "SR+Gpx (w=0.5)":       tunable_cego(forrester_c, xlim1, xdoe1c, N_ITER1C, 1,
-                                         sr_factories=[sr_forrester, sr_c1], w=0.5),
-    "SR+Gpx linear .1→.9":  tunable_cego(forrester_c, xlim1, xdoe1c, N_ITER1C, 1,
-                                         sr_factories=[sr_forrester, sr_c1],
-                                         w_schedule=sched_linear(0.1, 0.9)),
+    "Egor EI (built-in)": run_egor(
+        forrester_c, xlim1, xdoe1c, N_ITER1C, 1, infill_strategy=egx.InfillStrategy.EI
+    ),
+    "Egor WB2S (built-in)": run_egor(
+        forrester_c, xlim1, xdoe1c, N_ITER1C, 1, infill_strategy=egx.InfillStrategy.WB2S
+    ),
+    "Gpx + EI·PoF (w=0.5)": tunable_cego(
+        forrester_c, xlim1, xdoe1c, N_ITER1C, 1, w=0.5
+    ),
+    "Gpx + EI·PoF (w=0.9)": tunable_cego(
+        forrester_c, xlim1, xdoe1c, N_ITER1C, 1, w=0.9
+    ),
+    "SR+Gpx (w=0.5)": tunable_cego(
+        forrester_c,
+        xlim1,
+        xdoe1c,
+        N_ITER1C,
+        1,
+        sr_factories=[sr_forrester, sr_c1],
+        w=0.5,
+    ),
+    "SR+Gpx linear .1→.9": tunable_cego(
+        forrester_c,
+        xlim1,
+        xdoe1c,
+        N_ITER1C,
+        1,
+        sr_factories=[sr_forrester, sr_c1],
+        w_schedule=sched_linear(0.1, 0.9),
+    ),
 }
 for name, r in res1c.items():
     xo = "None" if r["x_opt"] is None else f"{np.ravel(r['x_opt'])[0]:.4f}"
-    print(f"{name:22s} x*={xo}  f*={r['y_opt']:+.4f}  gap={r['y_opt']-F1C_STAR:.2e}")
+    print(f"{name:22s} x*={xo}  f*={r['y_opt']:+.4f}  gap={r['y_opt'] - F1C_STAR:.2e}")
 
 # %%
 fig, axs = plt.subplots(2, 3, figsize=(12, 6), sharex=True, sharey=True)
 feas_band = (np.sin(10 * xx[:, 0]) + 0.2) <= 0
 for ax, (name, r) in zip(axs.ravel(), res1c.items()):
-    ax.fill_between(xx[:, 0], -8, 17, where=feas_band, color=C[2], alpha=0.12, label="feasible")
+    ax.fill_between(
+        xx[:, 0], -8, 17, where=feas_band, color=C[2], alpha=0.12, label="feasible"
+    )
     ax.plot(xx, forrester(xx), color="0.35", ls="--", lw=1.2)
     n0 = len(xdoe1c)
     ax.plot(r["X"][:n0, 0], r["Y"][:n0, 0], "s", color="k", ms=6)
-    ax.scatter(r["X"][n0:, 0], r["Y"][n0:, 0], c=np.arange(len(r["X"]) - n0), cmap="Blues", vmin=-4,
-               edgecolor="k", s=40, zorder=3)
+    ax.scatter(
+        r["X"][n0:, 0],
+        r["Y"][n0:, 0],
+        c=np.arange(len(r["X"]) - n0),
+        cmap="Blues",
+        vmin=-4,
+        edgecolor="k",
+        s=40,
+        zorder=3,
+    )
     ax.plot([x_star1c], [F1C_STAR], "*", color=C[1], ms=14, mec="k", zorder=4)
-    ax.set_title(name, fontsize=10); ax.set_ylim(-8, 17)
+    ax.set_title(name, fontsize=10)
+    ax.set_ylim(-8, 17)
 axs[0, 0].legend(loc="upper left", fontsize=8)
-plt.suptitle("Constrained Forrester — samples (star: constrained optimum)"); plt.tight_layout(); plt.show()
+plt.suptitle("Constrained Forrester — samples (star: constrained optimum)")
+plt.tight_layout()
+plt.show()
 
 r = res1c["SR+Gpx (w=0.5)"]
 print("objective SR :", sp.N(r["outs"][0].sr.expr, 4))
@@ -774,39 +1053,61 @@ print("constraint SR:", sp.N(r["outs"][1].sr.expr, 4), "   (true: sin(10x) + 0.2
 # rest — the hybrid surrogate degrades gracefully. Best known solution
 # $\mathbf x^\star\approx(0.1954,\,0.4044)$, $f^\star\approx0.5998$.
 
+
 # %%
 def gramacy(x):
-    x = np.atleast_2d(x); x1, x2 = x[:, 0], x[:, 1]
+    x = np.atleast_2d(x)
+    x1, x2 = x[:, 0], x[:, 1]
     c1 = 1.5 - x1 - 2 * x2 - 0.5 * np.sin(2 * np.pi * (x1**2 - 2 * x2))
     c2 = x1**2 + x2**2 - 1.5
     return np.column_stack([x1 + x2, c1, c2])
 
+
 F2C_STAR = 0.5998
-sr_g = lambda: make_sr(2, var_names=["x1", "x2"],
-                       pysr_kw=dict(binary_operators=["+", "-", "*"], unary_operators=["sin", "square"],
-                                    maxsize=20, niterations=60),
-                       dict_kw=dict(poly_degree=2, freqs=[2 * sp.pi, 4 * sp.pi]))
+sr_g = lambda: make_sr(
+    2,
+    var_names=["x1", "x2"],
+    pysr_kw={
+        "binary_operators": ["+", "-", "*"],
+        "unary_operators": ["sin", "square"],
+        "maxsize": 20,
+        "niterations": 60,
+    },
+    dict_kw={"poly_degree": 2, "freqs": [2 * sp.pi, 4 * sp.pi]},
+)
 xlim2c = np.array([[0.0, 1.0], [0.0, 1.0]])
 xdoe2c = qmc.LatinHypercube(d=2, seed=3).random(8)
 N_ITER2C = 25
 
 variants2c = {
-    "Egor EI (built-in)":   ("egor", dict(infill_strategy=egx.InfillStrategy.EI)),
-    "Egor EI + PoF":        ("egor", dict(infill_strategy=egx.InfillStrategy.EI, cstr_infill=True)),
-    "Gpx + EI·PoF (w=0.5)": ("cego", dict(w=0.5)),
-    "SR+Gpx (w=0.5)":       ("cego", dict(sr_factories=[sr_g] * 3, w=0.5)),
-    "SR+Gpx (w=0.8)":       ("cego", dict(sr_factories=[sr_g] * 3, w=0.8)),
-    "SR+Gpx linear .1→.9":  ("cego", dict(sr_factories=[sr_g] * 3, w_schedule=sched_linear(0.1, 0.9))),
+    "Egor EI (built-in)": ("egor", {"infill_strategy": egx.InfillStrategy.EI}),
+    "Egor EI + PoF": (
+        "egor",
+        {"infill_strategy": egx.InfillStrategy.EI, "cstr_infill": True},
+    ),
+    "Gpx + EI·PoF (w=0.5)": ("cego", {"w": 0.5}),
+    "SR+Gpx (w=0.5)": ("cego", {"sr_factories": [sr_g] * 3, "w": 0.5}),
+    "SR+Gpx (w=0.8)": ("cego", {"sr_factories": [sr_g] * 3, "w": 0.8}),
+    "SR+Gpx linear .1→.9": (
+        "cego",
+        {"sr_factories": [sr_g] * 3, "w_schedule": sched_linear(0.1, 0.9)},
+    ),
 }
+
 
 def runner2c(kind, xdoe, seed, **kw):
     if kind == "egor":
         return run_egor(gramacy, xlim2c, xdoe, N_ITER2C, 2, seed=seed, **kw)
     return tunable_cego(gramacy, xlim2c, xdoe, N_ITER2C, 2, seed=seed, **kw)
 
-res2c = {name: runner2c(kind, xdoe2c, 0, **kw) for name, (kind, kw) in variants2c.items()}
+
+res2c = {
+    name: runner2c(kind, xdoe2c, 0, **kw) for name, (kind, kw) in variants2c.items()
+}
 for name, r in res2c.items():
-    print(f"{name:22s} x*={r['x_opt']}  f*={r['y_opt']:.4f}  gap={r['y_opt']-F2C_STAR:+.2e}")
+    print(
+        f"{name:22s} x*={r['x_opt']}  f*={r['y_opt']:.4f}  gap={r['y_opt'] - F2C_STAR:+.2e}"
+    )
 
 # %%
 h1, h2 = np.meshgrid(np.linspace(0, 1, 201), np.linspace(0, 1, 201))
@@ -815,19 +1116,38 @@ feas2 = (np.all(GG[:, 1:] <= 0, axis=1)).reshape(h1.shape)
 fig, axs = plt.subplots(2, 3, figsize=(13, 8), sharex=True, sharey=True)
 for ax, (name, r) in zip(axs.ravel(), res2c.items()):
     ax.contourf(h1, h2, feas2, levels=[0.5, 1.5], colors=[C[2]], alpha=0.15)
-    ax.contour(h1, h2, GG[:, 0].reshape(h1.shape), levels=12, colors="0.7", linewidths=0.6)
-    ax.contour(h1, h2, GG[:, 1].reshape(h1.shape), levels=[0], colors=[C[6]], linewidths=1.2)
-    ax.contour(h1, h2, GG[:, 2].reshape(h1.shape), levels=[0], colors=[C[1]], linewidths=1.2)
+    ax.contour(
+        h1, h2, GG[:, 0].reshape(h1.shape), levels=12, colors="0.7", linewidths=0.6
+    )
+    ax.contour(
+        h1, h2, GG[:, 1].reshape(h1.shape), levels=[0], colors=[C[6]], linewidths=1.2
+    )
+    ax.contour(
+        h1, h2, GG[:, 2].reshape(h1.shape), levels=[0], colors=[C[1]], linewidths=1.2
+    )
     ax.plot(xdoe2c[:, 0], xdoe2c[:, 1], "s", color="k", ms=5)
     n0 = len(xdoe2c)
-    ax.scatter(r["X"][n0:, 0], r["X"][n0:, 1], c=np.arange(len(r["X"]) - n0), cmap="Blues", vmin=-6,
-               edgecolor="k", s=34, zorder=3)
+    ax.scatter(
+        r["X"][n0:, 0],
+        r["X"][n0:, 1],
+        c=np.arange(len(r["X"]) - n0),
+        cmap="Blues",
+        vmin=-6,
+        edgecolor="k",
+        s=34,
+        zorder=3,
+    )
     ax.plot([0.1954], [0.4044], "*", color=C[3], ms=14, mec="k", zorder=4)
     ax.set_title(f"{name}\n$f_{{best}}$={r['y_opt']:.4f}", fontsize=10)
-for a in axs[1]: a.set_xlabel("$x_1$")
-for a in axs[:, 0]: a.set_ylabel("$x_2$")
-plt.suptitle("Gramacy 2D — green: feasible set, violet: $c_1=0$, orange: $c_2=0$, star: optimum")
-plt.tight_layout(); plt.show()
+for a in axs[1]:
+    a.set_xlabel("$x_1$")
+for a in axs[:, 0]:
+    a.set_ylabel("$x_2$")
+plt.suptitle(
+    "Gramacy 2D — green: feasible set, violet: $c_1=0$, orange: $c_2=0$, star: optimum"
+)
+plt.tight_layout()
+plt.show()
 
 r = res2c["SR+Gpx (w=0.5)"]
 for j, lab in enumerate(["objective", "c1", "c2"]):
@@ -847,9 +1167,14 @@ for i, (name, cv) in enumerate(curves.items()):
     med = np.median(cv, axis=0)
     ax.semilogy(it, np.clip(med, 1e-5, 10), color=C[i], label=name)
 ax.axvline(0, color="0.5", lw=1)
-ax.set_xlabel("iteration (0 = end of DOE)"); ax.set_ylabel(r"best feasible $f - f^\star$ (median, clipped)")
-ax.set_title(f"Gramacy 2D — {N_SEEDS} random DOEs (curve starts at first feasible point)")
-ax.legend(fontsize=8, ncol=2); plt.tight_layout(); plt.show()
+ax.set_xlabel("iteration (0 = end of DOE)")
+ax.set_ylabel(r"best feasible $f - f^\star$ (median, clipped)")
+ax.set_title(
+    f"Gramacy 2D — {N_SEEDS} random DOEs (curve starts at first feasible point)"
+)
+ax.legend(fontsize=8, ncol=2)
+plt.tight_layout()
+plt.show()
 
 # %% [markdown]
 # ## 5. Take-aways

@@ -9,12 +9,12 @@ Answers key evolutionary-computation validation requirements:
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -39,7 +39,9 @@ def _eval_rmse(fitted, case) -> tuple[float, float]:
     mu, std, lo, hi = fitted.predict(case.X_test)
     if case.log_transform:
         lm, ls = fitted.predict_raw_space(case.X_test)
-        m = regression_metrics(case.y_test, mu, lo, hi, log_space_mu=lm, log_space_std=ls)
+        m = regression_metrics(
+            case.y_test, mu, lo, hi, log_space_mu=lm, log_space_std=ls
+        )
     else:
         m = regression_metrics(case.y_test, mu, lo, hi, std=std)
     return m["RMSE"], m["IS95"]
@@ -69,7 +71,9 @@ def run_multiseed_comparison(
     t_global = time.time()
     for cname, be, use_cp, nice_title in cases_cfg:
         case = load_dataset(cname)
-        print(f"\n=== Multi-seed search comparison: {nice_title} (seeds={len(seeds)}, B={budget}) ===")
+        print(
+            f"\n=== Multi-seed search comparison: {nice_title} (seeds={len(seeds)}, B={budget}) ==="
+        )
         for mname, fn in methods:
             traces[(cname, mname)] = []
             for sd in seeds:
@@ -123,13 +127,17 @@ def run_multiseed_comparison(
     for cname, _, _, nice_title in cases_cfg:
         for mname, _ in methods:
             sub = raw_df[(raw_df["case"] == cname) & (raw_df["method"] == mname)]
+
             def _q(col):
                 v = sub[col].to_numpy(dtype=float)
-                return float(np.median(v)), float(np.percentile(v, 75) - np.percentile(v, 25))
+                return float(np.median(v)), float(
+                    np.percentile(v, 75) - np.percentile(v, 25)
+                )
+
             mb, ib = _q("best_BIC")
             mr, ir = _q("test_RMSE")
             mc, ic = _q("n_cells")
-            mp, ip = _q("n_pareto")
+            mp, _ip = _q("n_pareto")
             agg_rows.append(
                 {
                     "case": cname,
@@ -148,10 +156,26 @@ def run_multiseed_comparison(
     agg_df = pd.DataFrame(agg_rows)
     agg_df.to_csv(RESULTS_DIR / "search_comparison_summary.csv", index=False)
     print(f"\nMulti-seed comparison finished in {time.time() - t_global:.1f}s")
-    print(agg_df[["case", "method", "BIC_med", "BIC_iqr", "RMSE_med", "RMSE_iqr", "cells_med"]].to_string(index=False))
+    print(
+        agg_df[
+            [
+                "case",
+                "method",
+                "BIC_med",
+                "BIC_iqr",
+                "RMSE_med",
+                "RMSE_iqr",
+                "cells_med",
+            ]
+        ].to_string(index=False)
+    )
 
     # --- Figure 1: Convergence curves (Best BIC + Archive Coverage) across 4 benchmarks ---
-    colors = {"Random-Search": "#7570b3", "CKS-Greedy": "#d95f02", "MAP-Elites": "#1b9e77"}
+    colors = {
+        "Random-Search": "#7570b3",
+        "CKS-Greedy": "#d95f02",
+        "MAP-Elites": "#1b9e77",
+    }
     fig, axes = plt.subplots(2, 4, figsize=(14.5, 6.2), sharex="col")
     eval_grid = np.arange(1, budget + 1)
 
@@ -191,7 +215,10 @@ def run_multiseed_comparison(
             ax_cov.set_ylabel("Filled QD archive cells")
             ax_bic.legend(fontsize=8, loc="upper right", framealpha=0.9)
 
-    fig.suptitle("Elementary-Seeded Search Comparison (5 Seeds, Median & IQR, Equal Budget B=28)", fontsize=12)
+    fig.suptitle(
+        "Elementary-Seeded Search Comparison (5 Seeds, Median & IQR, Equal Budget B=28)",
+        fontsize=12,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_search_convergence.png", dpi=180)
     plt.close(fig)
@@ -200,12 +227,17 @@ def run_multiseed_comparison(
     fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.3))
     for ax, (cname, title) in zip(
         axes,
-        [("damped_flutter_damped", "Damped Flutter Archive (BIC)"), ("hale_gust", "HALE Full Gust Archive (BIC)")],
+        [
+            ("damped_flutter_damped", "Damped Flutter Archive (BIC)"),
+            ("hale_gust", "HALE Full Gust Archive (BIC)"),
+        ],
     ):
         adf, pareto = sample_archives[cname]
         max_leaves = 6
         grid_mat = np.full((len(SMOOTHNESS_CLASSES), max_leaves), np.nan)
-        labels_mat = [["" for _ in range(max_leaves)] for _ in range(len(SMOOTHNESS_CLASSES))]
+        labels_mat = [
+            ["" for _ in range(max_leaves)] for _ in range(len(SMOOTHNESS_CLASSES))
+        ]
         pareto_trees = {m.tree_label for m in pareto}
 
         for _, r in adf.iterrows():
@@ -213,7 +245,12 @@ def run_multiseed_comparison(
             li = int(r["n_leaves"]) - 1
             if 0 <= li < max_leaves:
                 grid_mat[si, li] = float(r["BIC"])
-                short = str(r["kernel_tree"]).replace("w1*", "").replace("w2*", "+").replace("w3*", "+")
+                short = (
+                    str(r["kernel_tree"])
+                    .replace("w1*", "")
+                    .replace("w2*", "+")
+                    .replace("w3*", "+")
+                )
                 if len(short) > 18:
                     short = short[:16] + ".."
                 star = "*" if r["kernel_tree"] in pareto_trees else ""
@@ -233,10 +270,21 @@ def run_multiseed_comparison(
                 if np.isfinite(grid_mat[i, j]):
                     norm_v = (grid_mat[i, j] - vmin) / max(vmax - vmin, 1e-9)
                     txt_col = "white" if norm_v < 0.45 else "black"
-                    ax.text(j, i, labels_mat[i][j], ha="center", va="center", fontsize=6.5, color=txt_col)
+                    ax.text(
+                        j,
+                        i,
+                        labels_mat[i][j],
+                        ha="center",
+                        va="center",
+                        fontsize=6.5,
+                        color=txt_col,
+                    )
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label="BIC")
 
-    fig.suptitle("Illuminated 2D MAP-Elites Kernel Archives (* denotes BIC-CVLOO Pareto Elite)", fontsize=11.5)
+    fig.suptitle(
+        "Illuminated 2D MAP-Elites Kernel Archives (* denotes BIC-CVLOO Pareto Elite)",
+        fontsize=11.5,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_map_elites_archive.png", dpi=180)
     plt.close(fig)

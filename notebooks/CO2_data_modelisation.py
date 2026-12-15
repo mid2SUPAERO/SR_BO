@@ -1,11 +1,8 @@
-from sklearn.datasets import fetch_openml
-from smt.kernels import SquarSinExp
-from smt.kernels import Kernel
-
-import numpy as np
-from smt.surrogate_models import KRG
-
 import matplotlib.pyplot as plt
+import numpy as np
+from sklearn.datasets import fetch_openml
+from smt.kernels import Kernel, SquarSinExp
+from smt.surrogate_models import KRG
 
 co2 = fetch_openml(data_id=41187, as_frame=True)
 
@@ -87,7 +84,6 @@ print(sm.corr)
 
 print(sm.corr)
 import datetime
-
 
 today = datetime.datetime.now()
 current_month = today.year + today.month / 12

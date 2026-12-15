@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
-import urllib.request
 
 import numpy as np
 import pandas as pd
@@ -32,7 +32,9 @@ class TimeSeriesCase:
     notes: str = ""
 
 
-def load_mauna_loa(train_frac: float = 0.8, data_dir: Path = DATA_DIR) -> TimeSeriesCase:
+def load_mauna_loa(
+    train_frac: float = 0.8, data_dir: Path = DATA_DIR
+) -> TimeSeriesCase:
     """Mauna Loa monthly atmospheric CO2 (1958-2002, 521 points)."""
     df = pd.read_csv(data_dir / "mauna_loa_co2.csv")
     X = df["year_decimal"].to_numpy(dtype=float).reshape(-1, 1)
@@ -217,7 +219,7 @@ def load_tsdl_csv(
     csv_path: str | Path,
     train_frac: float = 0.8,
     log_transform: bool = False,
-    name: Optional[str] = None,
+    name: str | None = None,
 ) -> TimeSeriesCase:
     """Load any 2-column (t, y) CSV exported from FinYang/tsdl (Time Series Data Library)."""
     p = Path(csv_path)

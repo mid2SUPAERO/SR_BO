@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,7 +26,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from sr_bo.baselines import fit_hand_cooked_gp, fit_plain_gp, fit_spectral_mixture_gp
-from sr_bo.datasets import TimeSeriesCase, list_datasets, load_dataset
+from sr_bo.datasets import TimeSeriesCase, load_dataset
 from sr_bo.kernel_sr import map_elites_kernel_cooking
 from sr_bo.metrics import regression_metrics
 
@@ -47,7 +48,9 @@ def _eval_model(fitted, case: TimeSeriesCase) -> dict[str, float]:
     mu, std, lo, hi = fitted.predict(case.X_test)
     if case.log_transform:
         lm, ls = fitted.predict_raw_space(case.X_test)
-        return regression_metrics(case.y_test, mu, lo, hi, log_space_mu=lm, log_space_std=ls)
+        return regression_metrics(
+            case.y_test, mu, lo, hi, log_space_mu=lm, log_space_std=ls
+        )
     return regression_metrics(case.y_test, mu, lo, hi, std=std)
 
 
@@ -59,7 +62,14 @@ def plot_case_comparison(
     """Generate clean side-by-side extrapolation plot with 95% predictive intervals."""
     fig, ax = plt.subplots(figsize=(9.5, 4.4))
     ax.plot(case.X_train.ravel(), case.y_train, "k.", ms=4.5, alpha=0.8, label="Train")
-    ax.plot(case.X_test.ravel(), case.y_test, "k--", lw=1.3, alpha=0.75, label="Test (ground truth)")
+    ax.plot(
+        case.X_test.ravel(),
+        case.y_test,
+        "k--",
+        lw=1.3,
+        alpha=0.75,
+        label="Test (ground truth)",
+    )
 
     palette = {
         "Plain GP": "#d95f02",
@@ -79,7 +89,9 @@ def plot_case_comparison(
         mu, _, lo, hi = fitted.predict(X_grid)
         col = palette.get(label, "#333333")
         lw = 2.0 if "MAP-Elites" in label else 1.4
-        ax.plot(X_grid.ravel(), mu, color=col, lw=lw, label=f"{label}: {fitted.tree_label}")
+        ax.plot(
+            X_grid.ravel(), mu, color=col, lw=lw, label=f"{label}: {fitted.tree_label}"
+        )
         if label in ("MAP-Elites (best BIC)", "Hand-Cooked GP"):
             ax.fill_between(X_grid.ravel(), lo, hi, color=col, alpha=0.14)
 
@@ -119,17 +131,25 @@ def run_single_case(
     tr = trend or case.default_trend
     case_id = tag or case.name
 
-    print(f"\n==================== {case.title} [{case_id}] (backend={be}, trend={tr}, cp={use_cp}) ====================")
-    print(f"  train={len(case.y_train)}, test={len(case.y_test)}, log={case.log_transform}")
+    print(
+        f"\n==================== {case.title} [{case_id}] (backend={be}, trend={tr}, cp={use_cp}) ===================="
+    )
+    print(
+        f"  train={len(case.y_train)}, test={len(case.y_test)}, log={case.log_transform}"
+    )
 
     t0 = time.time()
-    plain = fit_plain_gp(case, backend=be, trend="constant" if be == "smt" else None, n_start=n_start)
+    plain = fit_plain_gp(
+        case, backend=be, trend="constant" if be == "smt" else None, n_start=n_start
+    )
     hand = fit_hand_cooked_gp(case, backend=be, trend=tr, n_start=max(3, n_start))
 
     sm_gp = None
     if be == "smt":
         try:
-            sm_gp = fit_spectral_mixture_gp(case, n_components=2, trend=tr, n_start=n_start)
+            sm_gp = fit_spectral_mixture_gp(
+                case, n_components=2, trend=tr, n_start=n_start
+            )
         except Exception as exc:
             print(f"  [warn] SpectralMixture baseline skipped: {exc}")
 
@@ -195,7 +215,9 @@ def run_single_case(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run SR_BO AeroBest 2027 benchmark suite.")
+    parser = argparse.ArgumentParser(
+        description="Run SR_BO AeroBest 2027 benchmark suite."
+    )
     parser.add_argument(
         "--cases",
         nargs="+",
@@ -211,9 +233,15 @@ def main() -> None:
         ],
         help="Benchmark cases to run.",
     )
-    parser.add_argument("--budget", type=int, default=24, help="MAP-Elites evaluation budget (SMT).")
-    parser.add_argument("--sklearn-budget", type=int, default=32, help="MAP-Elites budget (sklearn).")
-    parser.add_argument("--n-start", type=int, default=2, help="Multi-start optimizer restarts (SMT).")
+    parser.add_argument(
+        "--budget", type=int, default=24, help="MAP-Elites evaluation budget (SMT)."
+    )
+    parser.add_argument(
+        "--sklearn-budget", type=int, default=32, help="MAP-Elites budget (sklearn)."
+    )
+    parser.add_argument(
+        "--n-start", type=int, default=2, help="Multi-start optimizer restarts (SMT)."
+    )
     parser.add_argument("--seed", type=int, default=42, help="Random seed.")
     args = parser.parse_args()
 
@@ -252,7 +280,20 @@ def main() -> None:
         json.dumps(all_rows, indent=2), encoding="utf-8"
     )
     print(f"\nSaved verified benchmark summary to {out_csv}")
-    print(summary[["case", "backend", "method", "test_RMSE", "IS95", "cov95", "CVLOO_RMSE", "kernel_tree"]].to_string(index=False))
+    print(
+        summary[
+            [
+                "case",
+                "backend",
+                "method",
+                "test_RMSE",
+                "IS95",
+                "cov95",
+                "CVLOO_RMSE",
+                "kernel_tree",
+            ]
+        ].to_string(index=False)
+    )
 
 
 if __name__ == "__main__":

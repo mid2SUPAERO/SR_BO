@@ -12,21 +12,22 @@ Generates two high-value physics/interpretability experiments:
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (
-    ConstantKernel as C,
-    ExpSineSquared,
     RBF,
+    ExpSineSquared,
     WhiteKernel,
 )
+from sklearn.gaussian_process.kernels import ConstantKernel as C
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -38,7 +39,12 @@ from sr_bo.kernel_sr import (
     make_changepoint_tree,
     make_leaf,
 )
-from sr_bo.kernels import ChangepointKernel, DimKernel, ExpEnvelope, spectral_period_hints
+from sr_bo.kernels import (
+    ChangepointKernel,
+    DimKernel,
+    ExpEnvelope,
+    spectral_period_hints,
+)
 from sr_bo.metrics import exact_cvloo_sklearn, regression_metrics
 
 RESULTS_DIR = REPO_ROOT / "experiments" / "results"
@@ -108,9 +114,22 @@ def run_rasmussen_decomposition() -> None:
     # Left column: Mauna Loa CO2
     # Panel (0,0): Full forecast
     ax = axes[0, 0]
-    ax.plot(co2.X_train.ravel(), co2.y_train, "k.", ms=2.5, alpha=0.6, label="Train (1958–1993)")
+    ax.plot(
+        co2.X_train.ravel(),
+        co2.y_train,
+        "k.",
+        ms=2.5,
+        alpha=0.6,
+        label="Train (1958–1993)",
+    )
     ax.plot(co2.X_test.ravel(), co2.y_test, "k--", lw=1.2, label="Test (1993–2002)")
-    ax.plot(dec_co2["X_grid"], dec_co2["mu_total"], "#1b9e77", lw=1.6, label=f"Total GP (RMSE={met_c['RMSE']:.2f})")
+    ax.plot(
+        dec_co2["X_grid"],
+        dec_co2["mu_total"],
+        "#1b9e77",
+        lw=1.6,
+        label=f"Total GP (RMSE={met_c['RMSE']:.2f})",
+    )
     ax.fill_between(
         dec_co2["X_grid"],
         dec_co2["mu_total"] - 1.96 * dec_co2["std_total"],
@@ -125,13 +144,25 @@ def run_rasmussen_decomposition() -> None:
     ax.grid(True, alpha=0.25)
 
     # Identify components (Mean offset + SE trend + PER*SE seasonal + RQ medium-scale)
-    mean_off = next((c["mean"] for c in dec_co2["components"] if "Mean" in c["name"]), 0.0)
-    comp_trend = next(c for c in dec_co2["components"] if "Branch" in c["name"] and "SE" in c["name"] and "PER" not in c["name"])
+    mean_off = next(
+        (c["mean"] for c in dec_co2["components"] if "Mean" in c["name"]), 0.0
+    )
+    comp_trend = next(
+        c
+        for c in dec_co2["components"]
+        if "Branch" in c["name"] and "SE" in c["name"] and "PER" not in c["name"]
+    )
     comp_seas = next(c for c in dec_co2["components"] if "PER" in c["name"])
     comp_rq = next(c for c in dec_co2["components"] if "RQ" in c["name"])
 
     ax = axes[1, 0]
-    ax.plot(dec_co2["X_grid"], comp_trend["mean"] + mean_off, "#2166ac", lw=1.8, label="Secular trend (SE + offset)")
+    ax.plot(
+        dec_co2["X_grid"],
+        comp_trend["mean"] + mean_off,
+        "#2166ac",
+        lw=1.8,
+        label="Secular trend (SE + offset)",
+    )
     ax.fill_between(
         dec_co2["X_grid"],
         comp_trend["mean"] + mean_off - 1.96 * comp_trend["std"],
@@ -145,8 +176,20 @@ def run_rasmussen_decomposition() -> None:
     ax.grid(True, alpha=0.25)
 
     ax = axes[2, 0]
-    ax.plot(dec_co2["X_grid"], comp_seas["mean"], "#e7298a", lw=1.4, label="Annual cycle (PER*SE)")
-    ax.plot(dec_co2["X_grid"], comp_rq["mean"], "#d95f02", lw=1.3, label="Medium-term anomalies (RQ)")
+    ax.plot(
+        dec_co2["X_grid"],
+        comp_seas["mean"],
+        "#e7298a",
+        lw=1.4,
+        label="Annual cycle (PER*SE)",
+    )
+    ax.plot(
+        dec_co2["X_grid"],
+        comp_rq["mean"],
+        "#d95f02",
+        lw=1.3,
+        label="Medium-term anomalies (RQ)",
+    )
     ax.axvline(float(co2.X_train.max()), color="0.45", ls=":", lw=1.1)
     ax.set_ylabel("Oscillation / anomaly (ppm)")
     ax.set_xlabel("Year")
@@ -156,8 +199,16 @@ def run_rasmussen_decomposition() -> None:
     # Right column: HALE Full Gust Changepoint Decomposition
     ax = axes[0, 1]
     ax.plot(hale.X_train.ravel(), hale.y_train, "k.", ms=3.5, alpha=0.7, label="Train")
-    ax.plot(hale.X_test.ravel(), hale.y_test, "k--", lw=1.3, label="Test (ground truth)")
-    ax.plot(dec_hale["X_grid"], dec_hale["mu_total"], "#e7298a", lw=1.7, label=f"CP GP (RMSE={met_h['RMSE']:.3f})")
+    ax.plot(
+        hale.X_test.ravel(), hale.y_test, "k--", lw=1.3, label="Test (ground truth)"
+    )
+    ax.plot(
+        dec_hale["X_grid"],
+        dec_hale["mu_total"],
+        "#e7298a",
+        lw=1.7,
+        label=f"CP GP (RMSE={met_h['RMSE']:.3f})",
+    )
     ax.fill_between(
         dec_hale["X_grid"],
         dec_hale["mu_total"] - 1.96 * dec_hale["std_total"],
@@ -165,8 +216,20 @@ def run_rasmussen_decomposition() -> None:
         color="#e7298a",
         alpha=0.16,
     )
-    ax.axvline(float(hale.X_train.max()), color="0.45", ls=":", lw=1.1, label="Train/test split")
-    ax.axvline(x0_cp, color="#2166ac", ls="-.", lw=1.3, label=f"Learned changepoint x0={x0_cp:.2f}")
+    ax.axvline(
+        float(hale.X_train.max()),
+        color="0.45",
+        ls=":",
+        lw=1.1,
+        label="Train/test split",
+    )
+    ax.axvline(
+        x0_cp,
+        color="#2166ac",
+        ls="-.",
+        lw=1.3,
+        label=f"Learned changepoint x0={x0_cp:.2f}",
+    )
     ax.set_title("HALE Full Gust (Learned Changepoint Decomposition)", fontsize=10.5)
     ax.set_ylabel("Wingtip disp.")
     ax.legend(fontsize=7.2, loc="upper right")
@@ -237,31 +300,30 @@ def run_hale_2d_anova() -> None:
     y_te = np.concatenate(y_te_list)
 
     # Dominant wingtip ringdown frequency
-    oms = spectral_period_hints(t_all[tr_idx], ep0["disp_node8_wingtip"].to_numpy(dtype=float)[tr_idx], k=2)
+    oms = spectral_period_hints(
+        t_all[tr_idx], ep0["disp_node8_wingtip"].to_numpy(dtype=float)[tr_idx], k=2
+    )
     per = 2.0 * np.pi / oms[0] if oms else 1.7
     t_span = float(X_tr[:, 0].max() - X_tr[:, 0].min())
 
-    k_iso = C(1.0) * RBF(length_scale=1.0, length_scale_bounds=(1e-2, 1e2)) + WhiteKernel(1e-3, (1e-7, 1e1))
-    k_anova_se = (
-        C(1.0)
-        * DimKernel(RBF(1.0, (1e-2, 1e2)), dim=0)
-        * DimKernel(RBF(0.5, (1e-2, 1e2)), dim=1)
-        + WhiteKernel(1e-3, (1e-7, 1e1))
-    )
-    k_cp_anova = (
-        ChangepointKernel(
-            k1=C(1.0) * DimKernel(RBF(1.0, (1e-2, 1e2)), dim=0),
-            k2=C(1.0)
-            * DimKernel(ExpEnvelope(0.7, (1e-3, 2.5), sign=-1.0), dim=0)
-            * DimKernel(ExpSineSquared(1.0, per, (1e-2, 1e2), (0.3 * per, 3.0 * per)), dim=0),
-            x0=0.6 * t_span,
-            x0_bounds=(0.2 * t_span, 0.9 * t_span),
-            steepness=8.0 / t_span,
-            steepness_bounds=(1.0 / t_span, 60.0 / t_span),
-        )
-        * DimKernel(RBF(0.5, (1e-2, 1e2)), dim=1)
-        + WhiteKernel(1e-3, (1e-7, 1e1))
-    )
+    k_iso = C(1.0) * RBF(
+        length_scale=1.0, length_scale_bounds=(1e-2, 1e2)
+    ) + WhiteKernel(1e-3, (1e-7, 1e1))
+    k_anova_se = C(1.0) * DimKernel(RBF(1.0, (1e-2, 1e2)), dim=0) * DimKernel(
+        RBF(0.5, (1e-2, 1e2)), dim=1
+    ) + WhiteKernel(1e-3, (1e-7, 1e1))
+    k_cp_anova = ChangepointKernel(
+        k1=C(1.0) * DimKernel(RBF(1.0, (1e-2, 1e2)), dim=0),
+        k2=C(1.0)
+        * DimKernel(ExpEnvelope(0.7, (1e-3, 2.5), sign=-1.0), dim=0)
+        * DimKernel(
+            ExpSineSquared(1.0, per, (1e-2, 1e2), (0.3 * per, 3.0 * per)), dim=0
+        ),
+        x0=0.6 * t_span,
+        x0_bounds=(0.2 * t_span, 0.9 * t_span),
+        steepness=8.0 / t_span,
+        steepness_bounds=(1.0 / t_span, 60.0 / t_span),
+    ) * DimKernel(RBF(0.5, (1e-2, 1e2)), dim=1) + WhiteKernel(1e-3, (1e-7, 1e1))
 
     specs = [
         ("2D Isotropic SE(t, z)", k_iso, True),
@@ -271,7 +333,9 @@ def run_hale_2d_anova() -> None:
 
     rows = []
     preds_map = {}
-    print(f"\n=== 2D Spatio-Temporal HALE ANOVA (n_train={len(y_tr)}, n_test={len(y_te)}) ===")
+    print(
+        f"\n=== 2D Spatio-Temporal HALE ANOVA (n_train={len(y_tr)}, n_test={len(y_te)}) ==="
+    )
     for name, kern, norm_y in specs:
         gpr = GaussianProcessRegressor(
             kernel=kern, n_restarts_optimizer=4, normalize_y=norm_y, random_state=42
@@ -319,17 +383,36 @@ def run_hale_2d_anova() -> None:
         Xg = np.column_stack([t_grid, np.full(len(t_grid), z_pos)])
         for mname, gpr in preds_map.items():
             mu, std = gpr.predict(Xg, return_std=True)
-            short = "Iso SE" if "Isotropic" in mname else ("Sep SE*SE" if "Separable" in mname else "CP-ANOVA")
-            ax.plot(t_grid, mu, color=col_map[mname], lw=1.8 if short == "CP-ANOVA" else 1.3, label=short)
+            short = (
+                "Iso SE"
+                if "Isotropic" in mname
+                else ("Sep SE*SE" if "Separable" in mname else "CP-ANOVA")
+            )
+            ax.plot(
+                t_grid,
+                mu,
+                color=col_map[mname],
+                lw=1.8 if short == "CP-ANOVA" else 1.3,
+                label=short,
+            )
             if short == "CP-ANOVA":
-                ax.fill_between(t_grid, mu - 1.96 * std, mu + 1.96 * std, color=col_map[mname], alpha=0.16)
+                ax.fill_between(
+                    t_grid,
+                    mu - 1.96 * std,
+                    mu + 1.96 * std,
+                    color=col_map[mname],
+                    alpha=0.16,
+                )
         ax.axvline(float(t_all[tr_idx[-1]]), color="0.45", ls=":", lw=1.1)
         ax.set_title(f"{sname.capitalize()} (z = {z_pos:.2f})", fontsize=10)
         ax.set_xlabel("Normalized time (step / 100)")
         ax.grid(True, alpha=0.25)
     axes[0].set_ylabel("Vertical wing displacement")
     axes[2].legend(fontsize=7.5, loc="upper right", framealpha=0.9)
-    fig.suptitle("Joint 2D Spatio-Temporal HALE Wing Surrogate y(t, z): Isotropic vs. Separable vs. Changepoint ANOVA", fontsize=11)
+    fig.suptitle(
+        "Joint 2D Spatio-Temporal HALE Wing Surrogate y(t, z): Isotropic vs. Separable vs. Changepoint ANOVA",
+        fontsize=11,
+    )
     fig.tight_layout()
     fig.savefig(RESULTS_DIR / "fig_hale_2d_anova.png", dpi=180)
     plt.close(fig)

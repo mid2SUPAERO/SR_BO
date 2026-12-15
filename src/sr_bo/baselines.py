@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+
 import numpy as np
 from smt.surrogate_models import KRG
 
@@ -26,7 +27,11 @@ def fit_plain_gp(
 ) -> FittedKernelModel:
     """Default squared-exponential GP baseline with no kernel cooking."""
     tree = ((make_leaf("SE"),),)
-    tr = trend if trend is not None else ("constant" if backend == "smt" else "zero(normalized)")
+    tr = (
+        trend
+        if trend is not None
+        else ("constant" if backend == "smt" else "zero(normalized)")
+    )
     return fit_weighted_tree_gp(
         tree=tree,
         X_train=case.X_train,
@@ -83,7 +88,9 @@ def fit_hand_cooked_gp(
 
     if case.name == "damped_flutter_damped":
         if backend == "sklearn":
-            tree = ((make_leaf("EXPD", rate=0.35), make_leaf("PER", omega=2.0 * np.pi)),)
+            tree = (
+                (make_leaf("EXPD", rate=0.35), make_leaf("PER", omega=2.0 * np.pi)),
+            )
         else:
             tree = ((make_leaf("PER", omega=2.0 * np.pi), make_leaf("SE")),)
         return fit_weighted_tree_gp(
@@ -99,7 +106,9 @@ def fit_hand_cooked_gp(
 
     if case.name == "damped_flutter_growth":
         if backend == "sklearn":
-            tree = ((make_leaf("EXPG", rate=0.40), make_leaf("PER", omega=2.0 * np.pi)),)
+            tree = (
+                (make_leaf("EXPG", rate=0.40), make_leaf("PER", omega=2.0 * np.pi)),
+            )
         else:
             tree = ((make_leaf("PER", omega=2.0 * np.pi), make_leaf("SE")),)
         return fit_weighted_tree_gp(
@@ -218,7 +227,10 @@ def fit_spectral_mixture_gp(
         eval_noise=True,
     )
     sm.set_training_values(X, yy)
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    with (
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
         sm.train()
 
     log_ml = exact_log_ml_smt(sm, log_transform=case.log_transform, y_log=yy)

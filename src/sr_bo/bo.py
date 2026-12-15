@@ -7,11 +7,10 @@ on multimodal oscillatory and aeroelastic-inspired test objectives.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
-import pandas as pd
 from scipy.stats import norm
 
 from .datasets import TimeSeriesCase
@@ -25,7 +24,9 @@ from .kernel_sr import (
 )
 
 
-def expected_improvement(mu: np.ndarray, std: np.ndarray, y_best: float, xi: float = 0.01) -> np.ndarray:
+def expected_improvement(
+    mu: np.ndarray, std: np.ndarray, y_best: float, xi: float = 0.01
+) -> np.ndarray:
     """Closed-form Expected Improvement for minimization."""
     s = np.maximum(std, 1e-12)
     imp = y_best - mu - xi
@@ -48,7 +49,11 @@ def modulated_flutter_objective(x: np.ndarray) -> np.ndarray:
 def damped_cosine_objective(x: np.ndarray) -> np.ndarray:
     """1D non-stationary multi-frequency objective on [0, 5] with growing then modulated oscillations."""
     u = np.asarray(x, dtype=float).ravel()
-    return np.exp(-0.25 * u) * np.cos(2.5 * np.pi * u) + 0.35 * np.sin(0.8 * np.pi * u) + 0.04 * (u - 1.5) ** 2
+    return (
+        np.exp(-0.25 * u) * np.cos(2.5 * np.pi * u)
+        + 0.35 * np.sin(0.8 * np.pi * u)
+        + 0.04 * (u - 1.5) ** 2
+    )
 
 
 @dataclass
@@ -91,7 +96,9 @@ def run_progressive_sr_bo(
 
     # Stratified Latin-hypercube-style initial DoE
     edges = np.linspace(lo, hi, n_init + 1)
-    X_init = np.array([rng.uniform(edges[i], edges[i + 1]) for i in range(n_init)]).reshape(-1, 1)
+    X_init = np.array(
+        [rng.uniform(edges[i], edges[i + 1]) for i in range(n_init)]
+    ).reshape(-1, 1)
     y_init = func(X_init).ravel()
 
     X = X_init.copy()

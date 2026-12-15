@@ -8,11 +8,11 @@ import sys
 import numpy as np
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import (
-    ConstantKernel as C,
-    ExpSineSquared,
     RBF,
+    ExpSineSquared,
     WhiteKernel,
 )
+from sklearn.gaussian_process.kernels import ConstantKernel as C
 from smt.kernels import Matern32, PowExp
 from smt.surrogate_models import KRG
 
@@ -37,7 +37,9 @@ from sr_bo.metrics import (
 )
 
 
-def _check_sklearn_kernel_gradient(kernel, X: np.ndarray, eps: float = 1e-6, tol: float = 1e-5):
+def _check_sklearn_kernel_gradient(
+    kernel, X: np.ndarray, eps: float = 1e-6, tol: float = 1e-5
+):
     K, dK = kernel(X, eval_gradient=True)
     th0 = kernel.theta.copy()
     assert dK.shape == (X.shape[0], X.shape[0], th0.size)
@@ -52,7 +54,9 @@ def _check_sklearn_kernel_gradient(kernel, X: np.ndarray, eps: float = 1e-6, tol
         fd = (kp - km) / (2.0 * eps)
         err = float(np.max(np.abs(dK[:, :, j] - fd)))
         max_err = max(max_err, err)
-        assert err < tol, f"Gradient mismatch for param {j} in {kernel}: max_err={err:.3e}"
+        assert err < tol, (
+            f"Gradient mismatch for param {j} in {kernel}: max_err={err:.3e}"
+        )
     # Verify PSD
     eigs = np.linalg.eigvalsh(0.5 * (K + K.T))
     assert eigs.min() > -1e-9, f"Kernel {kernel} not PSD: min eig = {eigs.min():.3e}"
@@ -62,10 +66,14 @@ def _check_sklearn_kernel_gradient(kernel, X: np.ndarray, eps: float = 1e-6, tol
 
 
 def test_weighted_sum_identifiability():
-    ws = WeightedSum([PowExp([0.5]), Matern32([1.2]), RatQuad([1.0, 2.0])], weights=[2.0, 4.0, 6.0])
+    ws = WeightedSum(
+        [PowExp([0.5]), Matern32([1.2]), RatQuad([1.0, 2.0])], weights=[2.0, 4.0, 6.0]
+    )
     # 3 branches -> 2 free weights + 1 + 1 + 2 = 6 params (NOT 7!)
     assert ws.theta.size == 6
-    np.testing.assert_allclose(ws.normalized_weights, [2.0 / 12.0, 4.0 / 12.0, 6.0 / 12.0], atol=1e-12)
+    np.testing.assert_allclose(
+        ws.normalized_weights, [2.0 / 12.0, 4.0 / 12.0, 6.0 / 12.0], atol=1e-12
+    )
     # K(0) == 1
     assert abs(float(ws(np.zeros((1, 1)))[0, 0]) - 1.0) < 1e-12
     # Branch values sum to total
@@ -80,7 +88,9 @@ def test_spectral_mixture_psd_1d_and_2d():
     # 1D
     x1 = np.linspace(0, 4, 25).reshape(-1, 1)
     d1 = (x1[:, None, :] - x1[None, :, :]).reshape(-1, 1)
-    sm1 = SpectralMixture(theta=[0.6, 0.4, 0.05, 0.1, 0.8, 1.7], n_components=2, n_dims=1)
+    sm1 = SpectralMixture(
+        theta=[0.6, 0.4, 0.05, 0.1, 0.8, 1.7], n_components=2, n_dims=1
+    )
     K1 = sm1(d1).reshape(25, 25)
     assert np.linalg.eigvalsh(0.5 * (K1 + K1.T)).min() > -1e-10
     assert np.allclose(np.diag(K1), 1.0, atol=1e-12)
@@ -124,7 +134,13 @@ def test_smt_and_sklearn_exact_log_ml_and_cvloo():
     X = np.linspace(0, 5, 18).reshape(-1, 1)
     y = 10.0 * np.sin(2.0 * X).ravel() + 50.0 + 0.5 * rng.normal(size=18)
 
-    sm = KRG(print_global=False, corr=PowExp([0.5]), poly="linear", eval_noise=True, n_start=2)
+    sm = KRG(
+        print_global=False,
+        corr=PowExp([0.5]),
+        poly="linear",
+        eval_noise=True,
+        n_start=2,
+    )
     sm.set_training_values(X, y)
     sm.train()
 
@@ -141,7 +157,9 @@ def test_smt_and_sklearn_exact_log_ml_and_cvloo():
     sigma2_mle = float(res_raw @ np.linalg.solve(R, res_raw)) / n
     Sigma = sigma2_mle * R
     _, ld = np.linalg.slogdet(Sigma)
-    lml_direct = -0.5 * (n * np.log(2.0 * np.pi) + ld + float(res_raw @ np.linalg.solve(Sigma, res_raw)))
+    lml_direct = -0.5 * (
+        n * np.log(2.0 * np.pi) + ld + float(res_raw @ np.linalg.solve(Sigma, res_raw))
+    )
     assert abs(lml - lml_direct) < 1e-11, f"log_ml mismatch: {lml} vs {lml_direct}"
 
     # Verify exact_cvloo_smt against brute-force fixed-theta LOO
@@ -199,7 +217,9 @@ def test_smt_anova_correlation_bounds():
     # Arbitrary mixed combination including negative-valued SpectralMixture leaf!
     b12 = SmtDimKernel(PowExp([0.6]), dims=0) * SmtDimKernel(Matern32([1.1]), dims=1)
     b1 = SmtDimKernel(PowExp([0.4]), dims=0)
-    b3 = SmtDimKernel(SpectralMixture(theta=[1.0, 0.01, 0.7], n_components=1, n_dims=1), dims=2)
+    b3 = SmtDimKernel(
+        SpectralMixture(theta=[1.0, 0.01, 0.7], n_components=1, n_dims=1), dims=2
+    )
     k_mix = WeightedSum([b12, b1, b3], weights=[2.5, 1.0, 3.5])
 
     # Verify theta getter/setter round-trip through WeightedSum -> Product -> SmtDimKernel
@@ -219,15 +239,23 @@ def test_smt_anova_correlation_bounds():
 
     # Also test full 3D ANOVA builder inside actual SMT KRG training
     k_anova = build_smt_anova_kernel(n_dims=3, include_interactions=True)
-    y = np.sin(X[:, 0]) + 7.0 * np.sin(X[:, 1]) ** 2 + 0.1 * (X[:, 2] ** 4) * np.sin(X[:, 0])
-    sm = KRG(print_global=False, corr=k_anova, poly="constant", eval_noise=False, n_start=1)
+    y = (
+        np.sin(X[:, 0])
+        + 7.0 * np.sin(X[:, 1]) ** 2
+        + 0.1 * (X[:, 2] ** 4) * np.sin(X[:, 0])
+    )
+    sm = KRG(
+        print_global=False, corr=k_anova, poly="constant", eval_noise=False, n_start=1
+    )
     sm.set_training_values(X, y)
     sm.train()
     R_fit = k_anova(d).reshape(24, 24)
     assert R_fit.min() >= -1.0 - 1e-12 and R_fit.max() <= 1.0 + 1e-12
     np.testing.assert_allclose(np.diag(R_fit), 1.0, atol=1e-12)
     assert abs(float(np.sum(k_anova.normalized_weights)) - 1.0) < 1e-12
-    print(f"SMT ANOVA [-1, 1] bounds & KRG fit OK: R in [{R.min():.3f}, {R.max():.3f}], sum(w_tilde)=1.0")
+    print(
+        f"SMT ANOVA [-1, 1] bounds & KRG fit OK: R in [{R.min():.3f}, {R.max():.3f}], sum(w_tilde)=1.0"
+    )
 
 
 if __name__ == "__main__":
